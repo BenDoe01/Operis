@@ -4,6 +4,10 @@
 
 Operis regroupe les projets, les tâches, les rendez-vous et les documents dans des espaces individuels. L’écran **Aujourd’hui** indique les échéances, les relances et le temps disponible. En ouvrant un projet, on retrouve la dernière revue, les décisions prises, les pièces manquantes et les prochaines actions.
 
+## Candidat HTTPS 1.0.1-rc1
+
+La branche candidate propose un reverse proxy HTTPS facultatif. Suivre [le guide HTTPS et mise à jour](HTTPS-PROXY.md). Le déploiement réel sur NAS et la sécurité d’une exposition Internet restent à vérifier. Les fichiers d’installation 1.0.0 ci-dessous correspondent à la version stable précédente, pas au candidat.
+
 ## Installer la version 1.0.0
 
 - **Depuis un terminal SSH** — ouvrir [Operis-1.0.0-SSH.txt](Operis-1.0.0-SSH.txt) en mode brut et copier les blocs dans MobaXterm. Ce guide autonome inclut le programme. Aucun jeton GitHub n’est demandé sur le NAS.
@@ -46,6 +50,10 @@ Le paquet vise une instance privée. Les tests applicatifs locaux et la validati
 ## English
 
 Operis brings projects, tasks, appointments and documents together in individual workspaces. **Today** shows deadlines, follow-ups and available time. Opening a project brings back the last review, recorded decisions, missing files and next actions.
+
+### HTTPS candidate 1.0.1-rc1
+
+The optional HTTPS reverse proxy is documented in [HTTPS-PROXY.md](HTTPS-PROXY.md). Validate the NAS deployment and Internet-facing protections first. The 1.0.0 packages below are the previous stable release, not this candidate.
 
 ### Install version 1.0.0
 

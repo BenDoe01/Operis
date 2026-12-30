@@ -5,6 +5,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from contextlib import contextmanager
 from vault import Vault, VaultError
+from proxy_access import valid_redirect
 
 SCOPES = {
     "drive": "https://www.googleapis.com/auth/drive.metadata.readonly",
@@ -479,10 +480,8 @@ class Integrations:
             "OPERIS_GOOGLE_REDIRECT", "http://127.0.0.1:8095/oauth/google/callback"
         )
         need(
-            re.fullmatch(
-                r"http://(?:localhost|127\.0\.0\.1):\d{1,5}/oauth/google/callback", redirect
-            ),
-            "Redirection locale requise.",
+            valid_redirect(redirect, self.env),
+            "Redirection locale ou HTTPS autorisée requise.",
             503,
         )
         state = secrets.token_urlsafe(32)

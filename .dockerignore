@@ -1,6 +1,7 @@
 **
 !requirements.txt
 !server.py
+!proxy_access.py
 !connectors.py
 !vault.py
 !exports.py

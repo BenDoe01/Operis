@@ -1,0 +1,18 @@
+# Optional. Dedicated network: no host port is published. Configure private values outside Git.
+services:
+  operis:
+    environment:
+      OPERIS_HTTPS_ORIGIN: "${OPERIS_HTTPS_ORIGIN:?Set the exact HTTPS origin}"
+      OPERIS_PROXY_IP: "${OPERIS_PROXY_GATEWAY:?Set the dedicated bridge gateway}"
+      OPERIS_PROXY_TOKEN: "${OPERIS_PROXY_TOKEN:?Set a random 64-character hexadecimal token}"
+      OPERIS_GOOGLE_REDIRECT: "${OPERIS_HTTPS_ORIGIN:?Set the exact HTTPS origin}/oauth/google/callback"
+    networks:
+      reverseproxy:
+        ipv4_address: "${OPERIS_PROXY_ADDRESS:?Set the reserved container IP}"
+networks:
+  reverseproxy:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "${OPERIS_PROXY_SUBNET:?Set a free private subnet}"
+          gateway: "${OPERIS_PROXY_GATEWAY:?Set the dedicated bridge gateway}"

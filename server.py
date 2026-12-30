@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, quote
 from contextlib import contextmanager
 from connectors import Integrations, ConnectorError, SCOPES
+from proxy_access import ProxyAccess, CALLBACK
 from vault import Vault, VaultError
 from exports import docx_report, xlsx_tasks
 import advanced
@@ -1661,6 +1662,8 @@ class Handler(BaseHTTPRequestHandler):
             "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
         )
         if cookie:
+            if getattr(self, "request_origin", "").startswith("https://"):
+                cookie += "; Secure"
             self.send_header("Set-Cookie", cookie)
         if auth:
             self.send_header("WWW-Authenticate", 'Basic realm="Operis", charset="UTF-8"')
@@ -1673,11 +1676,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def body(self, limit=LIMIT):
         require(self.headers.get("X-Operis-Request") == "1", "Requête non autorisée.", 403)
-        origin = self.headers.get("Origin")
-        if origin:
+        origins = self.headers.get_all("Origin", [])
+        if origins or self.request_origin.startswith("https://"):
             require(
-                len(self.headers.get_all("Origin", [])) == 1
-                and origin == f"http://{self.headers.get('Host')}",
+                origins == [self.request_origin],
                 "Origine non autorisée.",
                 403,
             )
@@ -1710,16 +1712,11 @@ class Handler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path
             if path == "/health" and method == "GET":
                 return self.respond(200, {"status": "ok", "version": VERSION})
-            # Local tunnel only. Docker health check is unauthenticated, no state exposed.
-            host = self.headers.get("Host", "")
-            require(
-                len(self.headers.get_all("Host", [])) == 1
-                and bool(re.fullmatch(r"(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?", host)),
-                "Accès via localhost uniquement.",
-                403,
-            )
-            if ":" in host:
-                require(1 <= int(host.rsplit(":", 1)[1]) <= 65535, "Port invalide.", 403)
+            # Default: local tunnel; opt-in HTTPS requires a trusted gateway and proxy token.
+            self.request_origin = getattr(self.server, "proxy_access", ProxyAccess()).request_origin(
+                self.headers, self.client_address[0]
+            ) or ""
+            require(self.request_origin, "Accès via localhost ou proxy HTTPS autorisé uniquement.", 403)
             st = self.server.store
             cookie = self.headers.get("Cookie", "")
             auth_header = self.headers.get("Authorization", "")
@@ -1992,7 +1989,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "http://127.0.0.1:8095/oauth/google/callback",
                             )
                             require(
-                                redirect == "http://" + host + "/oauth/google/callback",
+                                redirect == self.request_origin + CALLBACK,
                                 "Ouvrir Operis à l’adresse de retour OAuth configurée.",
                                 409,
                             )
@@ -2321,7 +2318,13 @@ def main():
         atomic_backup(st, a.destination)
         print("Sauvegarde SQLite cohérente créée ; vérifier séparément avec la clé d'origine.")
     else:
+        try:
+            access = ProxyAccess.from_env(os.environ)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            sys.exit(1)
         server = BoundedHTTPServer((a.host, a.port), Handler)
+        server.proxy_access = access
         server.store = st
         server.integrations = Integrations(st)
         from automation import Worker
