@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Operis</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="login-body">
+<main class="login-layout">
+  <section class="login-brand"><span class="login-logo" aria-hidden="true">O</span><h1>Operis</h1></section>
+  <section class="login-card">
+    <label class="field"><span data-i18n="Langue de connexion">Langue de connexion</span>
+      <select id="login-language"><option lang="fr" value="fr">Français</option><option lang="en" value="en">English</option></select>
+    </label>
+    <h2 data-i18n="Connexion">Connexion</h2>
+    <form id="login-form">
+      <label class="field"><span data-i18n="Identifiant">Identifiant</span><input name="name" autocomplete="username" required maxlength="48" autofocus></label>
+      <label class="field"><span data-i18n="Mot de passe">Mot de passe</span><input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+      <p class="error" id="login-error" role="alert"></p>
+      <button class="primary" data-i18n="Se connecter" type="submit">Se connecter</button>
+    </form>
+    <p class="muted" data-i18n="Accès privé par tunnel SSH.">Accès privé par tunnel SSH.</p>
+  </section>
+</main>
+<script src="/i18n.js"></script><script src="/login.js"></script>
+</body></html>
