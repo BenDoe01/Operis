@@ -1,4 +1,4 @@
-# Operis 1.1.0-rc1 — Google et agenda / Google and calendar
+# Operis 1.1.0-rc2 — Google et agenda / Google and calendar
 
 ## Français
 

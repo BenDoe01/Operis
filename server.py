@@ -130,6 +130,12 @@ def clean_record(raw, old=None, keep_id=False):
         record["updated"] = string(raw.get("updated", now()), 40)
         require(type(raw.get("archived", False)) is bool)
         record["archived"] = raw.get("archived", False)
+    if old and old.get("trash_group") or keep_id and raw.get("trash_group"):
+        source = old or raw
+        group = source.get("trash_group")
+        require(isinstance(group, str) and re.fullmatch(r"[a-f0-9]{32}",group) and record["archived"], "Corbeille incohérente.")
+        record["trash_group"] = group
+        record["trashed_at"] = string(source.get("trashed_at",""),40,True)
     if kind == "project":
         require(not record["project"], "Projet parent non pris en charge.")
         record["activity"] = string(raw.get("activity", ""), 80)
@@ -416,9 +422,39 @@ def apply_change(state, body):
                 if not existing:
                     records.append(successor)
         label = ("Modification" if old else "Création") + " · " + item["title"]
+    elif action in ("trash", "untrash"):
+        require(body.get("confirm") is True, "Confirmation requise.")
+        item = next((x for x in records if x["id"] == body.get("id")), None)
+        require(item and item["kind"] in ("project","task","event"), "Objet introuvable.",404)
+        if action == "trash":
+            require(not item["archived"], "Objet déjà archivé.")
+            affected = {item["id"]}
+            if item["kind"] == "project":
+                affected.update(x["id"] for x in records if x.get("project") == item["id"] and not x["archived"])
+            elif item["kind"] == "task":
+                while True:
+                    more = {x["id"] for x in records if not x["archived"] and
+                            (x.get("parent") in affected or x.get("task") in affected)}
+                    if more <= affected:
+                        break
+                    affected.update(more)
+            group, stamp = uid(), now()
+            for x in records:
+                if x["id"] in affected:
+                    x.update(archived=True, trash_group=group, trashed_at=stamp, updated=stamp)
+            label = "Corbeille · " + item["title"]
+        else:
+            group = item.get("trash_group")
+            require(item["archived"] and group, "Élément absent de la corbeille.",404)
+            for x in records:
+                if x.get("trash_group") == group:
+                    x.pop("trash_group",None)
+                    x.pop("trashed_at",None)
+                    x.update(archived=False, updated=now())
+            label = "Restauration corbeille · " + item["title"]
     elif action in ("archive", "restore"):
         item = next((x for x in records if x["id"] == body.get("id")), None)
-        require(item and item["archived"] == (action == "restore"), "Objet introuvable.", 404)
+        require(item and not item.get("trash_group") and item["archived"] == (action == "restore"), "Objet introuvable.", 404)
         item["archived"] = action == "archive"
         item["updated"] = now()
         label = ("Archivage" if action == "archive" else "Restauration") + " · " + item["title"]

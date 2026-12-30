@@ -51,3 +51,19 @@ The Google integration is a manual two-way exchange with an app-created
 secondary calendar; production Google interoperability is unverified.
 Prioritize secure access, reliable backup/restore, agenda interoperability,
 document workflow and low cognitive load before expanding specialized modules.
+
+## Correctif RC2 — cohérence entre rubriques
+La base unique par espace était déjà partagée, mais le rafraîchissement
+périodique ne concernait que la GED. La vérification de révision concerne
+désormais les vues métier, à la navigation, au retour au premier plan et
+toutes les 30 secondes. Une saisie ou une opération active n'est pas écrasée.
+Un bouton Actualiser est disponible. Les changements externes ne déclenchent
+pas d'appel IA. Une échéance de tâche n'est pas automatiquement transformée
+en rendez-vous ; le créneau de travail reste distinct et conserve le lien.
+Les tests de navigation réels restent nécessaires.
+
+La corbeille RC2 rend la suppression réversible pour projets, tâches et
+créneaux. La suppression d'un projet inclut les objets actifs rattachés ;
+la suppression d'une tâche inclut ses sous-tâches et créneaux liés. Le
+groupe est restaurable. Les relations faisant obstacle à la suppression
+sont contrôlées ; pas de purge physique ni de suppression Google implicite.
