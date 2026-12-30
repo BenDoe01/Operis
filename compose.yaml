@@ -1,0 +1,28 @@
+services:
+  operis:
+    build: .
+    image: operis:1.0.0
+    # No published ports. Use SSH local forwarding to the container IP:8095.
+    environment:
+      OPERIS_GOOGLE_REDIRECT: "${OPERIS_GOOGLE_REDIRECT:-http://127.0.0.1:8101/oauth/google/callback}"
+    volumes:
+      - operis_data:/data
+      - operis_keys:/keys
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m
+    mem_limit: 768m
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8095/health',timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+volumes:
+  operis_data:
+  operis_keys:

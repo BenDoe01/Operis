@@ -1,0 +1,12 @@
+# Optional; mount only a test folder intentionally designated for Operis.
+services:
+  operis:
+    environment:
+      OPERIS_NAS_ROOT: /nas
+    volumes:
+      - type: bind
+        source: ${OPERIS_NAS_PATH:?Définir OPERIS_NAS_PATH}
+        target: /nas
+        read_only: true
+        bind:
+          create_host_path: false

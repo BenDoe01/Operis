@@ -1,0 +1,18 @@
+# Dedicated folders only. Source is read-only, output contains explicitly authorized plaintext copies.
+services:
+  operis:
+    environment:
+      OPERIS_INBOX_ROOT: /inbox
+      OPERIS_EXPORT_ROOT: /consultation
+    volumes:
+      - type: bind
+        source: ${OPERIS_INBOX_PATH:?Définir un dossier dédié existant}
+        target: /inbox
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPERIS_CONSULTATION_PATH:?Définir un autre dossier dédié existant}
+        target: /consultation
+        bind:
+          create_host_path: false

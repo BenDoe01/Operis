@@ -1,0 +1,16 @@
+# Optional; operator-owned directory containing only dedicated credentials.
+services:
+  operis:
+    environment:
+      OPERIS_GOOGLE_CLIENT_FILE: /config/google-client.json
+      OPERIS_OPENAI_KEY_FILE: /config/openai.key
+      OPERIS_GEMINI_KEY_FILE: /config/gemini.key
+      OPERIS_CLAUDE_KEY_FILE: /config/claude.key
+      OPERIS_MISTRAL_KEY_FILE: /config/mistral.key
+    volumes:
+      - type: bind
+        source: ${OPERIS_CONFIG_PATH:?Définir OPERIS_CONFIG_PATH}
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false

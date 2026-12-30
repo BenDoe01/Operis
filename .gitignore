@@ -1,0 +1,26 @@
+# Runtime data and private credentials (never commit these).
+.env
+.env.*
+!.env.example
+*.key
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db
+*.db-*
+google-client.json
+config/
+data/
+keys/
+backups/
+exports/
+inbox/
+consultation/
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.pytest_cache/
+playwright-report/
+test-results/

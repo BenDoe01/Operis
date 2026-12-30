@@ -1,0 +1,9 @@
+# Optional, explicitly designated and protected folder for plaintext consultation snapshots.
+services:
+  operis:
+    volumes:
+      - type: bind
+        source: ${OPERIS_EXPORT_PATH:?Choisir un dossier NAS dédié et protégé}
+        target: /export
+        bind:
+          create_host_path: false
