@@ -3,6 +3,38 @@
 "use strict";
 const OperisLocale = (() => {
   const en = Object.freeze({
+    "Jours ouvrés (lundi à vendredi)": "Weekdays (Monday to Friday)",
+    "Chaque année": "Every year",
+    "Intervalle de répétition": "Repeat interval",
+    "Fin de répétition (facultative)": "Repeat until (optional)",
+    "Une tâche similaire existe déjà. Créer quand même ?": "A similar task already exists. Create anyway?",
+    "Doublon possible": "Possible duplicate",
+
+    "Google Calendar — agenda partagé Operis": "Google Calendar — Operis shared calendar",
+    "Partager le titre et les dates avec Google Calendar": "Share title and dates with Google Calendar",
+    "Créer un agenda Operis dans Google": "Create an Operis calendar in Google",
+    "Créer un agenda secondaire Operis dans Google ?": "Create a secondary Operis calendar in Google?",
+    "Synchroniser": "Synchronize",
+    "Synchroniser avec annulations": "Synchronize including cancellations",
+    "Synchroniser et autoriser la suppression des événements archivés non modifiés dans Google ?": "Synchronize and allow deletion of archived events unchanged in Google?",
+    "Synchroniser les événements sélectionnés et importer ceux de l’agenda Operis Google ?": "Synchronize selected events and import events from the Google Operis calendar?",
+    "Agenda Google créé": "Google calendar created",
+    created: "Created",
+    updated_google: "Updated in Google",
+    updated_operis: "Updated in Operis",
+    imported: "Imported",
+    archived: "Archived",
+    conflicts: "Conflicts",
+    skipped: "Skipped",
+
+    "Journée entière": "All day",
+    "Date de fin incluse": "End date (inclusive)",
+    "Bloquer les disponibilités": "Mark as busy",
+    "Client OAuth configuré": "OAuth client configured",
+    "URI de redirection à enregistrer dans Google Cloud": "Redirect URI to register in Google Cloud",
+    "Configuration gérée par fichier.": "Configuration managed by file.",
+    "Déconnecter les services Google avant de remplacer le client.": "Disconnect Google services before replacing the client.",
+
     "doublons.": "duplicates.",
     "automatique (titre/nom)": "automatic (title/name)",
     "automatique (extrait)": "automatic (excerpt)",

@@ -1414,3 +1414,53 @@ dialog footer {
     min-width: 0;
   }
 }
+
+/* Adaptive layout: fluid work area, predictable text wrapping and touch targets. */
+.main { max-width: 1800px; margin: 0 auto; padding-inline: clamp(14px, 2.4vw, 40px); }
+.shell > *, .grid > *, .stack > *, .fields > *, .card-head > *,
+.topbar > *, .page-head > *, .record-main, .project, .admin-grant { min-width: 0; }
+.card-body, .record-title, .meta, .sidefoot, .admin-account, code {
+  overflow-wrap: anywhere;
+}
+.card-body input, .card-body textarea, .card-body select, dialog input,
+dialog textarea, dialog select, .date-nav input { max-width: 100%; min-width: 0; }
+.projects { grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr)); }
+.document-grid { grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); }
+.summary { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+@media (min-width: 1600px) {
+  .grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 24px; }
+}
+@media (max-width: 1100px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .topbar { flex-wrap: wrap; }
+  .top-actions { flex-wrap: wrap; }
+}
+@media (max-width: 690px) {
+  .sidebar { padding: 12px; }
+  .nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; gap: 4px; }
+  .nav button { white-space: normal; min-height: 44px; padding: 7px; overflow-wrap: anywhere; }
+  .nav button svg { display: block; width: 18px; height: 18px; }
+  .nav button .count { display: none; }
+  .topbar { align-items: stretch; }
+  .search { flex: 1 1 100%; max-width: none; }
+  .top-actions { width: 100%; }
+  .page-head { gap: 10px; }
+  .page-head > * { max-width: 100%; }
+  .summary { grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr)); }
+  .record { flex-wrap: wrap; align-items: center; }
+  .record-main { flex: 1 1 150px; }
+  .int-actions { flex: 1 1 100%; max-width: none; justify-content: flex-start; }
+  .int-actions button, .filterbar button, .date-nav button, .account-actions button { min-height: 44px; }
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .library-tools label { min-width: 0; flex: 1 1 100%; }
+  .quick { flex-wrap: wrap; }
+  .quick input { flex: 1 1 100%; min-width: 0; }
+  dialog { max-width: calc(100vw - 20px); max-height: calc(100dvh - 20px); }
+  .document-grid { grid-template-columns: repeat(auto-fill, minmax(min(136px, 100%), 1fr)); }
+  .login-body { padding: 12px; }
+}
+@media (max-width: 360px) {
+  .nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .agenda-line { grid-template-columns: 58px minmax(0, 1fr); }
+  .summary { grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr)); }
+}

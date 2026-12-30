@@ -35,7 +35,7 @@ const csvStatus = {
   waiting: "En attente",
   done: "Terminé",
 };
-let version = "1.0.1-rc1",
+let version = "1.1.0-rc1",
   statusNames,
   kindNames,
   nav,
@@ -74,6 +74,7 @@ function applyLanguage(code) {
     nas: L("NAS partagé"),
     drive: "Google Drive",
     calendar: "Google Calendar",
+    "calendar-write": L("Google Calendar — agenda partagé Operis"),
     gmail: "Gmail",
     people: "Google Contacts",
     openai: "OpenAI",
@@ -316,7 +317,7 @@ async function api(path, body) {
     let r = body.record,
       old = s.records.find((x) => x.id === r.id);
     if (!r.title?.trim()) throw Error(L("Titre obligatoire."));
-    if (r.kind === "event" && (!r.date || r.start >= r.end))
+    if (r.kind === "event" && (!r.date || r.start >= r.end || (r.all_day && r.end_date < r.date)))
       throw Error(L("Date et heures valides requises."));
     r = {
       ...r,
@@ -334,9 +335,9 @@ async function api(path, body) {
             o.kind === "event" &&
             !o.archived &&
             o.id !== r.id &&
-            o.date === r.date &&
+            o.date <= r.date && (o.end_date || o.date) >= r.date && o.busy !== false &&
             parse(r.end) > parse(o.start) - m &&
-            parse(r.start) < parse(o.end) + m,
+            parse(r.start) < (o.all_day ? 1440 : parse(o.end)) + m,
         )
       )
         throw Error(L("Créneau incompatible avec un rendez-vous ou sa marge."));
@@ -393,7 +394,7 @@ const rec = () => cur?.records.filter((x) => !x.archived) || [],
   projects = () => rec().filter((x) => x.kind === "project"),
   events = () =>
     rec()
-      .filter((x) => x.kind === "event" && x.date === selectedDay)
+      .filter((x) => x.kind === "event" && x.date <= selectedDay && (x.end_date || x.date) >= selectedDay)
       .sort((a, b) => a.start.localeCompare(b.start)),
   pname = (r) => by(r.project)?.title || "",
   sorted = (list) =>
@@ -409,8 +410,8 @@ const followups = () =>
 const busySnapshot = () => cur.calendar_busy?.[selectedDay];
 const busyIntervals = () => [
   ...events()
-    .filter((e) => !(busySnapshot() && e.external?.provider === "calendar"))
-    .map((e) => ({ start: OperisPlanner.parseTime(e.start), end: OperisPlanner.parseTime(e.end) })),
+    .filter((e) => e.busy !== false && !(busySnapshot() && e.external?.provider === "calendar"))
+    .map((e) => ({ start: OperisPlanner.parseTime(e.start), end: e.all_day ? 1440 : OperisPlanner.parseTime(e.end) })),
   ...(busySnapshot()?.ranges || []).map(([start, end]) => ({ start, end })),
 ];
 const openTasks = () => tasks().filter((x) => !["done", "inbox"].includes(x.status)),
@@ -506,6 +507,7 @@ function row(r) {
     esc(r.title) +
     '</div><div class="meta">' +
     label +
+    (isTask && !done && tasks().some(t => t.id !== r.id && t.status !== "done" && t.title.trim().toLocaleLowerCase() === r.title.trim().toLocaleLowerCase() && (t.project || "") === (r.project || "") && (t.due || "") === (r.due || "")) ? '<span class="badge urgent">' + L("Doublon possible") + '</span>' : "") +
     (pname(r) ? "<span>" + esc(pname(r)) + "</span>" : "") +
     (r.followup ? "<span>" + L("Relance :") + " " + esc(niceDate(r.followup)) + "</span>" : "") +
     (r.steps?.length
@@ -522,7 +524,7 @@ function row(r) {
       ? '<span class="' + (r.due < today && !done ? "error" : "") + '">' + esc(niceDate(r.due)) + "</span>"
       : "") +
     (r.kind === "event"
-      ? "<span>" + esc(niceDate(r.date)) + " · " + esc(r.start) + "–" + esc(r.end) + "</span>"
+      ? "<span>" + esc(niceDate(r.date)) + " · " + (r.all_day ? L("Journée entière") + (r.end_date !== r.date ? " – " + esc(niceDate(r.end_date)) : "") : esc(r.start) + "–" + esc(r.end)) + "</span>"
       : "") +
     "</div></button></div>"
   );
@@ -544,9 +546,9 @@ function agendaList() {
         .map(
           (r, i) =>
             '<div class="agenda-line"><div class="time">' +
-            esc(r.start) +
+            (r.all_day ? L("Journée entière") : esc(r.start)) +
             '<br><span class="muted">' +
-            esc(r.end) +
+            (r.all_day ? "" : esc(r.end)) +
             '</span></div><div class="event"><button data-action="edit" data-id="' +
             r.id +
             '">' +
@@ -554,7 +556,7 @@ function agendaList() {
             '</button><p class="muted">' +
             (r.task ? L("Travail planifié") : esc(pname(r) || L("Créneau occupé"))) +
             "</p>" +
-            (e.some((o, j) => j !== i && o.start < r.end && o.end > r.start)
+            (r.busy !== false && e.some((o, j) => j !== i && o.busy !== false && o.start < r.end && o.end > r.start)
               ? '<span class="badge urgent">' + L("Chevauchement") + "</span>"
               : "") +
             "</div></div>",
@@ -1128,7 +1130,7 @@ function agendaPage() {
           : selectedDay.slice(0, 7) + "-01",
       end = agendaMode === "week" ? dayPlus(start, 6) : iso(new Date(d.getFullYear(), d.getMonth() + 1, 0));
     const list = rec()
-      .filter((r) => r.kind === "event" && r.date >= start && r.date <= end)
+      .filter((r) => r.kind === "event" && (r.end_date || r.date) >= start && r.date <= end)
       .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
     return (
       titlePage(
@@ -1475,6 +1477,15 @@ function adminPage() {
       L("Comptes et autorisations, sans accès direct aux documents des autres espaces."),
       button(L("Actualiser"), "admin-refresh"),
     ) +
+    card("Google OAuth",
+      '<div class="card-body stack"><p>' + (data.google?.configured ? L("Client OAuth configuré") : L("Client OAuth à configurer")) + '</p>' +
+      '<p class="muted">' + L("URI de redirection à enregistrer dans Google Cloud") + '</p><code>' + esc(data.google?.redirect || "") + '</code>' +
+      (data.google?.file_managed ? '<p>' + L("Configuration gérée par fichier.") + '</p>' :
+      '<form id="admin-google" class="stack">' +
+      inputField("client_id", "Client ID", "", "text", "required autocomplete=off") +
+      inputField("client_secret", "Client secret", "", "password", "required autocomplete=new-password") +
+      '<p class="muted">' + L("Déconnecter les services Google avant de remplacer le client.") + '</p>' +
+      '<button class="primary" type="submit">' + L("Enregistrer") + '</button></form>') + '</div>') +
     card(
       L("Comptes"),
       '<div class="card-body stack">' +
@@ -2061,11 +2072,14 @@ function showEditor(kind, r = null, project = "") {
       [
         ["none", L("Aucune")],
         ["daily", L("Chaque jour")],
+        ["weekdays", L("Jours ouvrés (lundi à vendredi)")],
         ["weekly", L("Chaque semaine")],
         ["monthly", L("Chaque mois")],
+        ["yearly", L("Chaque année")],
       ],
       a.repeat || "none",
-    );
+    ) + inputField("repeat_interval", L("Intervalle de répétition"), a.repeat_interval || 1, "number", 'min="1" max="52" required') +
+      inputField("repeat_until", L("Fin de répétition (facultative)"), a.repeat_until || "", "date");
   if (kind === "task")
     html +=
       inputField("followup", L("Relance prévue"), a.followup, "date") +
@@ -2138,8 +2152,13 @@ function showEditor(kind, r = null, project = "") {
   if (kind === "event")
     html +=
       inputField("date", "Date", a.date, "date", "required") +
-      inputField("start", L("Début"), a.start, "time", "required") +
-      inputField("end", L("Fin"), a.end, "time", "required");
+      '<label class="field"><span><input type="checkbox" name="all_day" ' + (a.all_day ? "checked" : "") + '> ' + L("Journée entière") + '</span></label>' +
+      inputField("end_date", L("Date de fin incluse"), a.end_date || a.date, "date") +
+      inputField("start", L("Début"), a.all_day ? "09:00" : a.start, "time") +
+      inputField("end", L("Fin"), a.all_day ? "10:00" : a.end, "time") +
+      inputField("category", L("Catégorie"), a.category || "") +
+      '<label class="field"><span><input type="checkbox" name="busy" ' + (a.busy !== false ? "checked" : "") + '> ' + L("Bloquer les disponibilités") + '</span></label>' +
+      (!demo && !r?.external ? '<label class="field"><span><input type="checkbox" name="google_sync" ' + (a.google_sync ? "checked" : "") + '> ' + L("Partager le titre et les dates avec Google Calendar") + '</span></label>' : "");
   if (kind === "contact")
     html +=
       inputField("organisation", L("Organisme"), a.organisation) +
@@ -2256,6 +2275,10 @@ function showEditor(kind, r = null, project = "") {
   fields.innerHTML = html;
   if (r?.location === "operis:local") fields.querySelector("[name=location]").readOnly = true;
   if (r?.external) {
+    if (kind === "event") for (const k of ["all_day", "busy", "end_date"]) {
+      const field = fields.querySelector('[name="' + k + '"]');
+      if (field) field.disabled = true;
+    }
     for (const k of kind === "event" ? ["title", "date", "start", "end"] : ["location"]) {
       const f = fields.querySelector('[name="' + k + '"]');
       if (f) f.readOnly = true;
@@ -2302,6 +2325,11 @@ form.addEventListener("submit", async (e) => {
       if (r.kind === "task") {
         r.priority = Number(r.priority);
         r.duration = Number(r.duration);
+        r.repeat_interval = Number(data.repeat_interval || 1);
+        if (!editing.r || r.due !== editing.r.due) r.repeat_anchor = Number((r.due || "01").slice(-2));
+        if (!editing.r && tasks().some(t => t.status !== "done" && t.title.trim().toLocaleLowerCase() === r.title.trim().toLocaleLowerCase() && (t.project || "") === (r.project || "") && (t.due || "") === (r.due || ""))) {
+          if (!confirm(L("Une tâche similaire existe déjà. Créer quand même ?"))) return;
+        }
         const old = editing.r?.steps || [];
         r.steps = String(data.step_text || "")
           .split(/\r?\n/)
@@ -2317,6 +2345,15 @@ form.addEventListener("submit", async (e) => {
           .forEach((k) => delete r[k]);
       }
       if (r.kind === "project") r.favorite = !!data.favorite;
+      if (r.kind === "event") {
+        r.all_day = r.external ? !!editing.r.all_day : !!data.all_day;
+        r.busy = r.external ? editing.r.busy !== false : !!data.busy;
+        r.google_sync = !r.external && !!data.google_sync;
+        if (r.all_day) {
+          r.start = "00:00"; r.end = "24:00";
+          r.end_date = data.end_date || editing.r?.end_date || r.date;
+        } else r.end_date = r.date;
+      }
       const file = $("#new-managed-file")?.files[0];
       if (r.kind === "document" && !editing.r && file && !demo) {
         if (r.location) throw Error(L("Pour un document déposé, laisser l’emplacement vide."));
@@ -2448,6 +2485,7 @@ document.addEventListener("submit", async (e) => {
   if (
     id === "automation-form" ||
     id === "admin-create" ||
+    id === "admin-google" ||
     e.target.classList.contains("admin-grant") ||
     e.target.classList.contains("admin-nas") ||
     e.target.classList.contains("admin-ai") ||
@@ -2484,6 +2522,12 @@ document.addEventListener("submit", async (e) => {
           render();
           notify(L("Paramètres enregistrés."));
         }
+      } else if (id === "admin-google") {
+        await api("/api/admin/google", {client_id: d.client_id, client_secret: d.client_secret, confirm: true});
+        f.reset();
+        adminState = await api("/api/admin");
+        render();
+        notify(L("Client OAuth configuré"));
       } else if (id === "admin-create") {
         adminState = await api("/api/admin", {
           action: "create",
@@ -3366,6 +3410,12 @@ function integrationsPage() {
             ? enabled
               ? button(L("Désactiver"), "int-ai-disable", 'data-provider="' + p + '"')
               : L("Désactivé — configuration SSH")
+            : p === "calendar-write" && enabled
+              ? (st.calendar_bridge?.created
+                  ? button(L("Synchroniser"), "int-calendar-exchange", 'data-op="sync"') +
+                    button(L("Synchroniser avec annulations"), "int-calendar-exchange", 'data-op="delete"')
+                  : button(L("Créer un agenda Operis dans Google"), "int-calendar-exchange", 'data-op="create"')) +
+                button(L("Déconnecter"), "int-disconnect", 'data-provider="' + p + '"')
             : enabled
               ? button(L("Consulter"), "int-list", 'data-provider="' + p + '"') +
                 button(L("Déconnecter"), "int-disconnect", 'data-provider="' + p + '"')
@@ -3379,6 +3429,7 @@ function integrationsPage() {
         (enabled
           ? "<span class='badge green'>" + L("Autorisé localement") + "</span>"
           : "<span class='badge'>" + L("Inactif") + "</span>") +
+        (p === "calendar-write" && enabled && st.calendar_bridge?.last_sync ? esc(st.calendar_bridge.last_sync) : "") +
         (c.model ? esc(c.model) : "") +
         (p === "nas" && enabled ? esc((c.brand || "generic") + " / " + (c.transport || "local")) : "") +
         '</div></div><div class="int-actions">' +
@@ -3565,6 +3616,21 @@ async function integrationAction(a, b) {
     p = b.dataset.provider;
   try {
     if (a === "int-refresh") await loadIntegrations();
+    else if (a === "int-calendar-exchange") {
+      const op = b.dataset.op;
+      const msg = op === "create" ? L("Créer un agenda secondaire Operis dans Google ?") :
+        op === "delete" ? L("Synchroniser et autoriser la suppression des événements archivés non modifiés dans Google ?") :
+        L("Synchroniser les événements sélectionnés et importer ceux de l’agenda Operis Google ?");
+      if (confirm(msg)) {
+        const r = await intApi(id, "calendar-exchange", {action: op === "create" ? "create" : "sync", confirm: true, delete: op === "delete", rev: cur.rev});
+        if (activeIntegration(id)) {
+          if (r.state) cur = r.state;
+          await loadIntegrations();
+          if (r.changes) alert(Object.entries(r.changes).map(([k,v]) => L(k) + " : " + v).join("\n"));
+          else notify(L("Agenda Google créé"));
+        }
+      }
+    }
     else if (a === "int-list") await loadRows(p);
     else if (a === "int-oauth") {
       const r = await intApi(id, "oauth", { provider: p });
