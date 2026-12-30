@@ -4,6 +4,10 @@
 
 Operis regroupe les projets, les tâches, les rendez-vous et les documents dans des espaces individuels. L’écran **Aujourd’hui** indique les échéances, les relances et le temps disponible. En ouvrant un projet, on retrouve la dernière revue, les décisions prises, les pièces manquantes et les prochaines actions.
 
+## Candidat Google et agenda 1.1.0-rc1
+
+Configuration OAuth dans l’administration, journées entières, agenda Google secondaire avec échange bidirectionnel manuel et récurrences de tâches enrichies. [Limites et configuration](GOOGLE-CALENDAR.md).
+
 ## Candidat HTTPS 1.0.1-rc1
 
 La branche candidate propose un reverse proxy HTTPS facultatif. Suivre [le guide HTTPS et mise à jour](HTTPS-PROXY.md). Le déploiement réel sur NAS et la sécurité d’une exposition Internet restent à vérifier. Les fichiers d’installation 1.0.0 ci-dessous correspondent à la version stable précédente, pas au candidat.
@@ -50,6 +54,10 @@ Le paquet vise une instance privée. Les tests applicatifs locaux et la validati
 ## English
 
 Operis brings projects, tasks, appointments and documents together in individual workspaces. **Today** shows deadlines, follow-ups and available time. Opening a project brings back the last review, recorded decisions, missing files and next actions.
+
+### Google and calendar candidate 1.1.0-rc1
+
+In-app OAuth setup, all-day events, manual two-way exchange with a dedicated Google calendar and improved task recurrence. [Setup and limitations](GOOGLE-CALENDAR.md).
 
 ### HTTPS candidate 1.0.1-rc1
 

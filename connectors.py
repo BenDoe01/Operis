@@ -10,6 +10,7 @@ from proxy_access import valid_redirect
 SCOPES = {
     "drive": "https://www.googleapis.com/auth/drive.metadata.readonly",
     "calendar": "https://www.googleapis.com/auth/calendar.events.readonly",
+    "calendar-write": "https://www.googleapis.com/auth/calendar.app.created",
     "gmail": "https://www.googleapis.com/auth/gmail.metadata",
     "people": "https://www.googleapis.com/auth/contacts.readonly",
 }
@@ -89,6 +90,8 @@ def http_json(url, headers=None, data=None, method="GET"):
         with opener.open(
             req.Request(url, data=data, headers=headers or {}, method=method), timeout=15
         ) as response:
+            if response.status == 204:
+                return {}
             payload = response.read(2 * 1024 * 1024 + 1)
             need(len(payload) <= 2 * 1024 * 1024, "Réponse distante trop volumineuse.", 502)
             out = json.loads(payload)
@@ -157,6 +160,7 @@ class Integrations:
         self.signkey = secrets.token_bytes(32)
         with store.db() as c:
             c.executescript("""CREATE TABLE IF NOT EXISTS vault_check(id INTEGER PRIMARY KEY CHECK(id=1), seal TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS instance_secrets(name TEXT PRIMARY KEY, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS integration_settings(space TEXT NOT NULL REFERENCES spaces(id), provider TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(space,provider));
             CREATE TABLE IF NOT EXISTS oauth_states(state TEXT PRIMARY KEY, owner TEXT NOT NULL, space TEXT NOT NULL, provider TEXT NOT NULL, verifier TEXT NOT NULL, redirect TEXT NOT NULL, expires INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS ai_calls(id TEXT PRIMARY KEY, space TEXT NOT NULL, provider TEXT NOT NULL, day TEXT NOT NULL, fingerprint TEXT NOT NULL, status TEXT NOT NULL, result TEXT, usage TEXT, created INTEGER NOT NULL);
@@ -174,6 +178,7 @@ class Integrations:
                 ).fetchone()
                 or c.execute("SELECT 1 FROM ai_calls WHERE result LIKE 'v1:%' LIMIT 1").fetchone()
                 or c.execute("SELECT 1 FROM document_versions LIMIT 1").fetchone()
+                or c.execute("SELECT 1 FROM instance_secrets LIMIT 1").fetchone()
             )
             key = self.env.get("OPERIS_VAULT_KEY_FILE") or str(store.path) + ".vault.key"
             self.vault = Vault(key, existing)
@@ -250,7 +255,13 @@ class Integrations:
                 ),
             )
 
-    def google_config(self):
+    def google_config(self, connection=None):
+        if connection is None:
+            with self.st.db() as c:
+                return self.google_config(c)
+        row = connection.execute("SELECT data FROM instance_secrets WHERE name='google'").fetchone()
+        if row:
+            return json.loads(self.vault.open(row[0], "instance:google"))
         path = self.env.get("OPERIS_GOOGLE_CLIENT_FILE", "")
         need(path, "Client OAuth Google non configuré.", 503)
         try:
@@ -264,6 +275,38 @@ class Integrations:
             return d
         except ValueError:
             raise ConnectorError(503, "Configuration OAuth invalide.")
+
+    def google_status(self):
+        try:
+            self.google_config()
+            configured = True
+        except ConnectorError:
+            configured = False
+        return {"configured": configured, "redirect": self.env.get(
+            "OPERIS_GOOGLE_REDIRECT", "http://127.0.0.1:8095/oauth/google/callback"),
+            "file_managed": bool(self.env.get("OPERIS_GOOGLE_CLIENT_FILE"))}
+
+    def configure_google(self, owner, body):
+        need(self.st.account_role(owner) == "admin", "Administration réservée.", 403)
+        need(body.get("confirm") is True, "Confirmation requise.")
+        need(not self.env.get("OPERIS_GOOGLE_CLIENT_FILE"), "Configuration gérée par fichier.", 409)
+        cid, secret = body.get("client_id"), body.get("client_secret")
+        need(isinstance(cid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,200}\.apps\.googleusercontent\.com", cid),
+             "Identifiant client Google invalide.")
+        need(isinstance(secret, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,512}", secret),
+             "Secret client Google invalide.")
+        with self.st.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            c.execute("DELETE FROM oauth_states WHERE expires<?", (int(time.time()),))
+            marks = ",".join("?" for _ in SCOPES)
+            need(not c.execute("SELECT 1 FROM integration_settings WHERE provider IN ("+marks+") LIMIT 1", tuple(SCOPES)).fetchone()
+                 and not c.execute("SELECT 1 FROM oauth_states LIMIT 1").fetchone(),
+                 "Déconnecter les services Google de tous les espaces avant de remplacer le client.", 409)
+            c.execute("INSERT INTO instance_secrets VALUES('google',?) ON CONFLICT(name) DO UPDATE SET data=excluded.data",
+                      (self.vault.seal(jsonstr({"client_id": cid, "client_secret": secret}), "instance:google"),))
+            c.execute("INSERT INTO admin_audit(at,actor,action,target) VALUES (?,?,?,?)",
+                      (dt.datetime.now(dt.timezone.utc).isoformat(), owner, "google-config", "google"))
+        return self.google_status()
 
     def status(self, owner, space):
         self.owner(owner, space)
@@ -284,8 +327,11 @@ class Integrations:
                 1 for x in usage_rows if not x[0] or json.loads(x[0]).get("total") is None
             ),
         }
+        google_ready = self.google_status()["configured"]
         return {
             "ai_meter": meter,
+            "calendar_bridge": {"created": bool(self.get(space, "calendar-bridge").get("calendar")),
+                                "last_sync": self.get(space, "calendar-bridge").get("last_sync", "")},
             "nas": {
                 "enabled": bool(self.get(space, "nas").get("granted")),
                 "brand": self.get(space, "nas").get("brand", "generic"),
@@ -293,10 +339,7 @@ class Integrations:
             },
             **{
                 p: {
-                    "configured": bool(
-                        self.env.get("OPERIS_GOOGLE_CLIENT_FILE")
-                        and Path(self.env["OPERIS_GOOGLE_CLIENT_FILE"]).is_file()
-                    ),
+                    "configured": google_ready,
                     "connected": bool(self.get(space, p).get("refresh_token")),
                 }
                 for p in SCOPES
@@ -475,7 +518,6 @@ class Integrations:
     def oauth_start(self, owner, space, provider):
         self.owner(owner, space)
         need(provider in SCOPES, "Service inconnu.")
-        config = self.google_config()
         redirect = self.env.get(
             "OPERIS_GOOGLE_REDIRECT", "http://127.0.0.1:8095/oauth/google/callback"
         )
@@ -487,6 +529,8 @@ class Integrations:
         state = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
         with self.st.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            config = self.google_config(c)
             c.execute(
                 "DELETE FROM oauth_states WHERE expires<? OR (space=? AND provider=?)",
                 (int(time.time()), space, provider),
@@ -617,7 +661,7 @@ class Integrations:
 
     def google_list(self, owner, space, provider, body):
         self.owner(owner, space)
-        need(provider in SCOPES, "Service inconnu.")
+        need(provider in SCOPES and provider != "calendar-write", "Service inconnu.")
         headers = self.access(space, provider)
         out = []
         page = body.get("page", "")

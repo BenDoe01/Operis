@@ -160,7 +160,11 @@ def clean_record(raw, old=None, keep_id=False):
         record["contact"] = string(raw.get("contact", ""), 32)
         record["parent"] = string(raw.get("parent", ""), 32)
         record["repeat"] = raw.get("repeat", "none")
-        require(record["repeat"] in ("none", "daily", "weekly", "monthly"), "Récurrence inconnue.")
+        require(record["repeat"] in ("none", "daily", "weekdays", "weekly", "monthly", "yearly"), "Récurrence inconnue.")
+        record["repeat_interval"] = integer(raw.get("repeat_interval", 1), 1, 52)
+        record["repeat_until"] = date(raw.get("repeat_until", ""))
+        require(not record["repeat_until"] or not record["due"] or record["repeat_until"] >= record["due"], "Fin de répétition avant l’échéance.")
+        record["repeat_anchor"] = integer(raw.get("repeat_anchor", int(record["due"][-2:]) if record["due"] else 1), 1, 31)
         require(
             record["repeat"] == "none" or record["due"],
             "Une tâche récurrente doit avoir une échéance.",
@@ -232,7 +236,16 @@ def clean_record(raw, old=None, keep_id=False):
     if kind == "event":
         record["date"] = date(raw.get("date", ""))
         require(record["date"], "Date requise.")
-        record["start"], record["end"] = clock(raw.get("start")), clock(raw.get("end"))
+        record["all_day"] = raw.get("all_day", False)
+        record["busy"] = raw.get("busy", True)
+        require(type(record["all_day"]) is bool and type(record["busy"]) is bool)
+        record["end_date"] = date(raw.get("end_date") or record["date"]) if record["all_day"] else record["date"]
+        require(record["date"] <= record["end_date"], "Date de fin avant le début.")
+        record["category"] = string(raw.get("category", ""), 100)
+        record["google_sync"] = raw.get("google_sync", False)
+        require(type(record["google_sync"]) is bool)
+        require(not record["google_sync"] or not (old or raw).get("external"), "Référence externe protégée.")
+        record["start"], record["end"] = ("00:00", "24:00") if record["all_day"] else (clock(raw.get("start")), clock(raw.get("end")))
         require(record["start"] < record["end"], "Fin après le début, dans la même journée.")
         record["task"] = string(raw.get("task", ""), 32)
         record["margin"] = integer(raw.get("margin", 0), 0, 240)
@@ -255,14 +268,14 @@ def clean_record(raw, old=None, keep_id=False):
         record["external"] = {"provider": ext["provider"], "key": ext["key"]}
         if old:
             fixed = (
-                ("date", "start", "end", "title")
+                ("date", "start", "end", "title", "all_day", "end_date", "busy")
                 if kind == "event"
                 else ()
                 if kind == "contact"
                 else ("location",)
             )
             require(
-                all(record.get(k) == old.get(k) for k in fixed),
+                all(record.get(k) == old.get(k, {"all_day": False, "end_date": old.get("date"), "busy": True}.get(k)) for k in fixed),
                 "Référence externe protégée ; modifier la source, pas le lien.",
                 409,
             )
@@ -332,6 +345,7 @@ def apply_change(state, body):
         require(not old or not old["archived"], "Objet archivé.")
         item = clean_record(raw, old)
         if item["kind"] == "event" and item.get("task"):
+            require(not item["all_day"], "Une tâche planifiée exige des heures.")
 
             def minute(v):
                 return int(v[:2]) * 60 + int(v[3:])
@@ -340,7 +354,8 @@ def apply_change(state, body):
                 if (
                     other["kind"] == "event"
                     and not other["archived"]
-                    and other["date"] == item["date"]
+                    and other.get("busy", True)
+                    and other["date"] <= item["date"] <= other.get("end_date", other["date"])
                     and other["id"] != item["id"]
                     and not (
                         other.get("external", {}).get("provider") == "calendar"
@@ -373,24 +388,33 @@ def apply_change(state, body):
             and (not old or old["status"] != "done")
         ):
             d = dt.date.fromisoformat(item["due"])
-            repeat = item["repeat"]
-            if repeat == "monthly":
-                y, m = d.year + (d.month == 12), d.month % 12 + 1
-                next_due = d.replace(year=y, month=m, day=min(d.day, monthrange(y, m)[1]))
-            else:
-                next_due = d + dt.timedelta(days=1 if repeat == "daily" else 7)
-            successor = clean_record(
-                {
-                    **item,
-                    "status": "todo",
-                    "due": next_due.isoformat(),
-                    "followup": "",
-                    "parent": "",
-                    "steps": [{"title": x["title"], "done": False} for x in item["steps"]],
-                }
-            )
-            item["series_next"] = successor["id"]
-            records.append(successor)
+            repeat, interval = item["repeat"], item["repeat_interval"]
+            try:
+                if repeat in ("monthly", "yearly"):
+                    y, m = divmod(d.year * 12 + d.month - 1 + interval * (12 if repeat == "yearly" else 1), 12)
+                    next_due = d.replace(year=y, month=m+1, day=min(item["repeat_anchor"], monthrange(y,m+1)[1]))
+                elif repeat == "weekdays":
+                    next_due = d
+                    for _ in range(interval):
+                        next_due += dt.timedelta(days=1)
+                        while next_due.weekday() >= 5:
+                            next_due += dt.timedelta(days=1)
+                else:
+                    next_due = d + dt.timedelta(days=interval * (1 if repeat == "daily" else 7))
+            except (ValueError, OverflowError):
+                raise Problem(400, "Échéance de répétition hors limites.")
+            if not item["repeat_until"] or next_due.isoformat() <= item["repeat_until"]:
+                successor = clean_record({
+                    **item, "status": "todo", "due": next_due.isoformat(), "followup": "",
+                    "parent": "", "steps": [{"title": x["title"], "done": False} for x in item["steps"]],
+                })
+                existing = next((x for x in records if x["kind"] == "task" and not x["archived"]
+                    and x["status"] != "done" and x["title"].casefold().strip() == successor["title"].casefold().strip()
+                    and x.get("project") == successor.get("project") and x.get("due") == successor["due"]
+                    and x.get("repeat") == successor["repeat"] and x.get("repeat_interval",1) == successor["repeat_interval"]), None)
+                item["series_next"] = existing["id"] if existing else successor["id"]
+                if not existing:
+                    records.append(successor)
         label = ("Modification" if old else "Création") + " · " + item["title"]
     elif action in ("archive", "restore"):
         item = next((x for x in records if x["id"] == body.get("id")), None)
@@ -1773,14 +1797,18 @@ class Handler(BaseHTTPRequestHandler):
                 choice = self.body(512)
                 require(set(choice) == {"language"})
                 return self.respond(200, st.set_language(owner, choice["language"]))
+            if path == "/api/admin/google":
+                require(st.account_role(owner) == "admin", "Administration réservée.", 403)
+                it = self.server.integrations
+                return self.respond(200, it.google_status() if method == "GET" else it.configure_google(owner, self.body(4096)))
             if path == "/api/admin":
                 return self.respond(
                     200,
-                    st.admin_list(owner)
+                    {**st.admin_list(owner), "google": self.server.integrations.google_status()}
                     if method == "GET"
-                    else st.admin_change(
+                    else {**st.admin_change(
                         owner, self.body(16384), getattr(self.server, "integrations", None)
-                    ),
+                    ), "google": self.server.integrations.google_status()},
                 )
             if method == "POST" and path == "/api/password":
                 b = self.body(4096)
@@ -1962,7 +1990,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond(200, st.portable_import(owner, m[1], b))
                     return self.respond(200, st.apply_template(owner, m[1], b))
                 m = re.fullmatch(
-                    r"/api/spaces/([a-f0-9]{32})/integrations/(nas|nas-disable|google|calendar-sync|oauth|disconnect|select|ai|ai-disable)",
+                    r"/api/spaces/([a-f0-9]{32})/integrations/(nas|nas-disable|google|calendar-sync|calendar-exchange|oauth|disconnect|select|ai|ai-disable)",
                     path,
                 )
                 if m:
@@ -1972,6 +2000,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond(200, it.nas_list(owner, space, b.get("path", "")))
                     if op == "nas-disable":
                         return self.respond(200, it.revoke_nas(owner, space))
+                    if op == "calendar-exchange":
+                        from calendar_bridge import exchange
+                        return self.respond(200, exchange(it, owner, space, b))
                     if op == "calendar-sync":
                         day = date(b.get("date"))
                         require(day, "Date requise.")
@@ -2102,6 +2133,10 @@ def verify_backup(path, key):
         if "integration_settings" in tables:
             for r in c.execute("SELECT space,provider,data FROM integration_settings"):
                 json.loads(v.open(r["data"], "integration:" + r["space"] + ":" + r["provider"]))
+                sealed += 1
+        if "instance_secrets" in tables:
+            for r in c.execute("SELECT name,data FROM instance_secrets"):
+                json.loads(v.open(r["data"], "instance:" + r["name"]))
                 sealed += 1
         if "oauth_states" in tables:
             for r in c.execute("SELECT state,verifier FROM oauth_states"):
