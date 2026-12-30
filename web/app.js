@@ -35,7 +35,7 @@ const csvStatus = {
   waiting: "En attente",
   done: "Terminé",
 };
-let version = "1.0.0",
+let version = "1.0.1-rc1",
   statusNames,
   kindNames,
   nav,
