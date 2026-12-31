@@ -19,3 +19,7 @@
 !web/*.css
 !licences/
 !licences/*
+
+!relational.py
+
+!calendar_bridge.py
