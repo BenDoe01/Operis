@@ -23,7 +23,7 @@ class RelationalTests(unittest.TestCase):
     def legacy(self, corrupt=False):
         p = self.add(kind="project", title="Example project")
         contact = self.add(kind="contact", title="Example partner")
-        parent = self.add(kind="task", title="Parent", project=p["id"], contact=contact["id"])
+        parent = self.add(kind="task", title="Parent", status="todo", project=p["id"], contact=contact["id"])
         self.add(kind="task", title="Child", project=p["id"], parent=parent["id"])
         self.add(kind="event", title="Slot", project=p["id"], task=parent["id"], date="2027-01-03", start="09:00", end="10:00")
         self.add(kind="document", title="Expected attachment", project=p["id"], check="expected")
@@ -45,7 +45,7 @@ class RelationalTests(unittest.TestCase):
         self.assertEqual(st.fetch(self.owner,self.space),expected)
         self.assertEqual(Store(self.db).fetch(self.owner,self.space),expected)
         with st.db() as c:
-            self.assertEqual(relational.schema_version(c),1)
+            self.assertEqual(relational.schema_version(c),2)
             self.assertEqual(c.execute("SELECT count(*) FROM records").fetchone()[0],8)
             self.assertEqual(c.execute("SELECT count(*) FROM tasks").fetchone()[0],2)
             self.assertNotIn("records",json.loads(c.execute("SELECT settings FROM spaces").fetchone()[0]))
@@ -56,6 +56,25 @@ class RelationalTests(unittest.TestCase):
         with st.db() as c:
             self.assertEqual(c.execute("SELECT title FROM records WHERE id=?",(task["id"],)).fetchone()[0],"Updated")
             self.assertEqual(c.execute("SELECT count(*) FROM tasks").fetchone()[0],2)
+
+    def test_v1_migration_preserves_existing_rows(self):
+        self.legacy()
+        st = Store(self.db)
+        # Reproduce the old typed schema without the new workflow fields.
+        with st.db() as c:
+            for table in ("projects", "tasks"):
+                c.execute(f"DROP INDEX {table}_business_reference")
+                for field in list(relational.WORKFLOW_FIELDS) + (["actual_minutes"] if table == "tasks" else []):
+                    c.execute(f'ALTER TABLE {table} DROP COLUMN "{field}"')
+            c.execute("DELETE FROM schema_migrations WHERE version=2")
+            row = c.execute("SELECT * FROM spaces WHERE id=?", (self.space,)).fetchone()
+            expected = relational.read_state(c,row)
+            self.assertEqual(relational.schema_version(c),1)
+        migrated = Store(self.db)
+        self.assertEqual(migrated.fetch(self.owner,self.space), {"id":self.space,"name":"Legacy","rev":42,**expected})
+        with migrated.db() as c:
+            self.assertEqual(relational.schema_version(c),2)
+            self.assertFalse(c.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_failed_migration_rolls_back(self):
         self.legacy(corrupt=True)
