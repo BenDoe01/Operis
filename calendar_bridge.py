@@ -220,7 +220,8 @@ def exchange(it, owner, space, body):
             row = c.execute("SELECT data FROM integration_settings WHERE space=? AND provider=?", (space, PROVIDER)).fetchone()
             need(row and json.loads(it.vault.open(row[0], "integration:" + space + ":" + PROVIDER)) == token,
                  "Connexion modifiée.", 409)
-            c.execute("UPDATE spaces SET state=?,rev=rev+1 WHERE id=?", (encoded, space))
+            from relational import write_state
+            write_state(c, space, payload)
             c.execute("INSERT INTO integration_settings VALUES (?,?,?) ON CONFLICT(space,provider) DO UPDATE SET data=excluded.data",
                       (space, STATE, it.vault.seal(jsonstr(state), "integration:" + space + ":" + STATE)))
         return {"changes": changes, "state": it.st.fetch(owner, space)}

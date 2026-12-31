@@ -10,7 +10,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir --disable-pip-version-check --require-hashes --only-binary=:all: -r requirements.txt && python -m pip check
-COPY server.py calendar_bridge.py proxy_access.py connectors.py vault.py exports.py advanced.py tree_export.py automation.py doctor.py version.py recovery.py selftest.py ./
+COPY relational.py server.py calendar_bridge.py proxy_access.py connectors.py vault.py exports.py advanced.py tree_export.py automation.py doctor.py version.py recovery.py selftest.py ./
 COPY web/ /app/web/
 COPY LICENSE.txt ./
 COPY licences/ /app/licences/

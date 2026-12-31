@@ -57,7 +57,7 @@ def export_tree(store, owner, space, destination, vault, expected_rev=None):
         with store.db() as c:
             c.execute("BEGIN")
             row = c.execute(
-                "SELECT rev,state FROM spaces WHERE id=? AND owner=?", (space, owner)
+                "SELECT rev FROM spaces WHERE id=? AND owner=?", (space, owner)
             ).fetchone()
             require(row and row["rev"] == state["rev"], "Espace modifié ; relancer l'export.", 409)
             projects = {

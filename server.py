@@ -10,6 +10,7 @@ from proxy_access import ProxyAccess, CALLBACK
 from vault import Vault, VaultError
 from exports import docx_report, xlsx_tasks
 import advanced
+import relational
 from calendar import monthrange
 
 ROOT = Path(__file__).resolve().parent
@@ -654,6 +655,7 @@ class Store:
                     "UPDATE accounts SET epoch=? WHERE name=?",
                     (secrets.token_hex(16), account["name"]),
                 )
+            relational.migrate(c, validate_links, now)
         os.chmod(path, 0o600)
 
     @contextmanager
@@ -692,10 +694,7 @@ class Store:
                 "INSERT INTO accounts(name,salt,digest,role,active,epoch) VALUES (?,?,?,?,1,?)",
                 (name, salt, digest, role, secrets.token_hex(16)),
             )
-            c.execute(
-                "INSERT INTO spaces VALUES (?,?,?,?,?)",
-                (uid(), name, "Mon espace", 0, json.dumps(new_state(), ensure_ascii=False)),
-            )
+            relational.create_space(c, uid(), name, "Mon espace", new_state())
 
     def limited_auth(self, header, peer):
         if not header:
@@ -941,23 +940,18 @@ class Store:
                 < 100,
                 "Limite de 100 espaces.",
             )
-            c.execute(
-                "INSERT INTO spaces VALUES (?,?,?,?,?)",
-                (
-                    id,
-                    owner,
-                    name,
-                    0,
-                    json.dumps(state if state is not None else new_state(), ensure_ascii=False),
-                ),
-            )
+            data = state if state is not None else new_state()
+            validate_links(data["records"])
+            require(len(json.dumps(data, ensure_ascii=False).encode()) <= LIMIT, "Espace trop volumineux.")
+            relational.create_space(c, id, owner, name, data)
         return {"id": id, "name": name, "rev": 0}
 
     def fetch(self, owner, id):
         with self.db() as c:
+            c.execute("BEGIN")
             row = c.execute("SELECT * FROM spaces WHERE id=? AND owner=?", (id, owner)).fetchone()
-        require(row, "Espace introuvable.", 404)
-        return {"id": id, "name": row["name"], "rev": row["rev"], **json.loads(row["state"])}
+            require(row, "Espace introuvable.", 404)
+            return {"id": id, "name": row["name"], "rev": row["rev"], **relational.read_state(c,row)}
 
     def mutate(self, owner, id, body):
         with self.db() as c:
@@ -969,12 +963,10 @@ class Store:
                 "Cette version a changé. Recharge les données avant de recommencer.",
                 409,
             )
-            state = apply_change(json.loads(row["state"]), body)
+            state = apply_change(relational.read_state(c,row), body)
             encoded = json.dumps(state, ensure_ascii=False)
             require(len(encoded.encode()) <= LIMIT, "Espace trop volumineux.")
-            c.execute(
-                "UPDATE spaces SET state=?, rev=rev+1 WHERE id=? AND owner=?", (encoded, id, owner)
-            )
+            relational.write_state(c,id,state)
             return {"id": id, "name": row["name"], "rev": row["rev"] + 1, **state}
 
     def import_csv(self, owner, id, body):
@@ -987,7 +979,7 @@ class Store:
                 "Cette version a changé. Recharge les données.",
                 409,
             )
-            state = json.loads(row["state"])
+            state = relational.read_state(c,row)
             new, skipped = csv_candidates(body.get("csv"), state["records"])
             if body.get("confirm") is not True:
                 return {
@@ -1004,10 +996,7 @@ class Store:
                 state["journal"] = state["journal"][-1000:]
                 encoded = json.dumps(state, ensure_ascii=False)
                 require(len(encoded.encode()) <= LIMIT, "Espace trop volumineux.")
-                c.execute(
-                    "UPDATE spaces SET state=?,rev=rev+1 WHERE id=? AND owner=?",
-                    (encoded, id, owner),
-                )
+                relational.write_state(c,id,state)
             return {
                 "count": len(new),
                 "skipped": skipped,
@@ -1027,7 +1016,7 @@ class Store:
                 "Cette version a changé. Recharge les données.",
                 409,
             )
-            state = json.loads(row["state"])
+            state = relational.read_state(c,row)
             busy = state.setdefault("calendar_busy", {})
             busy[day] = snapshot
             if len(busy) > 60:
@@ -1039,9 +1028,7 @@ class Store:
             state["journal"] = state["journal"][-1000:]
             encoded = json.dumps(state, ensure_ascii=False)
             require(len(encoded.encode()) <= LIMIT, "Espace trop volumineux.")
-            c.execute(
-                "UPDATE spaces SET state=?,rev=rev+1 WHERE id=? AND owner=?", (encoded, id, owner)
-            )
+            relational.write_state(c,id,state)
             return {"id": id, "name": row["name"], "rev": row["rev"] + 1, **state}
 
     def import_external(self, owner, id, body, item):
@@ -1054,7 +1041,7 @@ class Store:
                 "Cette version a changé. Recharge les données.",
                 409,
             )
-            state = json.loads(row["state"])
+            state = relational.read_state(c,row)
             ext = item["external"]
             existing = next((x for x in state["records"] if x.get("external") == ext), None)
             if existing:
@@ -1088,9 +1075,7 @@ class Store:
             state["journal"] = state["journal"][-1000:]
             encoded = json.dumps(state, ensure_ascii=False)
             require(len(encoded.encode()) <= LIMIT, "Espace trop volumineux.")
-            c.execute(
-                "UPDATE spaces SET state=?, rev=rev+1 WHERE id=? AND owner=?", (encoded, id, owner)
-            )
+            relational.write_state(c,id,state)
             return {
                 "id": id,
                 "name": row["name"],
@@ -1110,7 +1095,7 @@ class Store:
                 "Cette version a changé. Recharge les données.",
                 409,
             )
-            yield c, row, json.loads(row["state"])
+            yield c, row, relational.read_state(c,row)
 
     def commit_state(self, c, row, state, label):
         validate_links(state["records"])
@@ -1118,7 +1103,7 @@ class Store:
         state["journal"] = state["journal"][-1000:]
         encoded = json.dumps(state, ensure_ascii=False)
         require(len(encoded.encode()) <= LIMIT, "Espace trop volumineux.")
-        c.execute("UPDATE spaces SET state=?,rev=rev+1 WHERE id=?", (encoded, row["id"]))
+        relational.write_state(c,row["id"],state)
         return {"id": row["id"], "name": row["name"], "rev": row["rev"] + 1, **state}
 
     def upload(self, owner, id, body, vault, source=None):
@@ -2135,8 +2120,8 @@ def verify_backup(path, key):
         require({"accounts", "spaces", "document_versions"} <= tables, "Schéma incomplet.")
         v = Vault(key, existing=True)
         managed = set()
-        for row in c.execute("SELECT id,state FROM spaces"):
-            records = json.loads(row["state"])["records"]
+        for row in c.execute("SELECT * FROM spaces"):
+            records = relational.read_state(c,row,legacy=not relational.schema_version(c))["records"]
             validate_links(records)
             for record in records:
                 if record["kind"] == "document" and record.get("location") == "operis:local":
@@ -2360,8 +2345,9 @@ def main():
                 c.execute("PRAGMA integrity_check").fetchone()[0] == "ok",
                 "Intégrité SQLite invalide.",
             )
-            for row in c.execute("SELECT state FROM spaces"):
-                data = json.loads(row[0])
+            require(not c.execute("PRAGMA foreign_key_check").fetchone(), "Relations SQLite incohérentes.")
+            for row in c.execute("SELECT * FROM spaces"):
+                data = relational.read_state(c,row)
                 validate_links(data["records"])
         it = Integrations(st)
         with st.db() as c:
@@ -2370,8 +2356,8 @@ def main():
                 for r in c.execute("SELECT space,record FROM document_versions")
             }
             managed = set()
-            for row in c.execute("SELECT id,state FROM spaces"):
-                for r in json.loads(row["state"])["records"]:
+            for row in c.execute("SELECT * FROM spaces"):
+                for r in relational.read_state(c,row)["records"]:
                     if r["kind"] == "document" and r.get("location") == "operis:local":
                         managed.add((row["id"], r["id"]))
             require(docs == managed, "Références documentaires et versions incohérentes.")

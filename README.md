@@ -4,6 +4,12 @@
 
 Operis regroupe les projets, les tâches, les rendez-vous et les documents dans des espaces individuels. L’écran **Aujourd’hui** indique les échéances, les relances et le temps disponible. En ouvrant un projet, on retrouve la dernière revue, les décisions prises, les pièces manquantes et les prochaines actions.
 
+## Candidat relationnel 1.2.0-rc1
+
+Migration SQLite vers des tables métier, références typées et journal relationnel.
+Sauvegarde et recette isolée indispensables avant mise à niveau. Voir [DATABASE.md](DATABASE.md).
+Ce candidat conserve les fonctionnalités Google et les correctifs 1.1.0-rc2.
+
 ## Candidat Google et agenda 1.1.0-rc2
 
 Configuration OAuth dans l’administration, journées entières, agenda Google secondaire avec échange bidirectionnel manuel et récurrences de tâches enrichies. [Limites et configuration](GOOGLE-CALENDAR.md).
@@ -54,6 +60,11 @@ Le paquet vise une instance privée. Les tests applicatifs locaux et la validati
 ## English
 
 Operis brings projects, tasks, appointments and documents together in individual workspaces. **Today** shows deadlines, follow-ups and available time. Opening a project brings back the last review, recorded decisions, missing files and next actions.
+
+### Relational candidate 1.2.0-rc1
+
+Transactional migration of workspace records into relational SQLite tables.
+Back up and test offline before upgrading. See [DATABASE.md](DATABASE.md).
 
 ### Google and calendar candidate 1.1.0-rc2
 
