@@ -173,7 +173,8 @@ def clean_record(raw, old=None, keep_id=False):
         require(record["status"] in STATUSES)
         record["priority"] = integer(raw.get("priority", 2), 1, 3)
         record["due"] = date(raw.get("due", ""))
-        record["duration"] = integer(raw.get("duration", 60), 1, 1440)
+        estimate = raw.get("duration", (old or {}).get("duration"))
+        record["duration"] = None if estimate is None else integer(estimate, 1, 1440)
         actual = raw.get("actual_minutes", (old or {}).get("actual_minutes"))
         record["actual_minutes"] = None if actual is None else integer(actual, 0, 1000000)
         record["followup"] = date(raw.get("followup", ""))
@@ -405,6 +406,14 @@ def apply_change(state, body):
                     "Créneau incompatible avec le calendrier Google chargé.",
                     409,
                 )
+        if old and item["kind"] == "task":
+            for event in records:
+                if event["kind"] == "event" and event.get("task") == item["id"]:
+                    if event["project"] != item["project"] or (event["title"] == old["title"] and old["title"] != item["title"]):
+                        event["project"] = item["project"]
+                        if event["title"] == old["title"]:
+                            event["title"] = item["title"]
+                        event["updated"] = now()
         if old:
             records[records.index(old)] = item
         else:
@@ -641,6 +650,45 @@ def csv_candidates(text, records):
         return out, skipped
     except csv.Error:
         raise Problem(400, "CSV illisible.")
+
+
+def reference_candidates(payload, records):
+    """Import-only, explicit DOS/ACT references. Existing records never overwritten."""
+    require(isinstance(payload, dict) and payload.get("format") == "operis-reference-1", "Format référentiel inconnu.")
+    rows = payload.get("records")
+    require(isinstance(rows,list) and 0 < len(rows) <= 200, "200 objets maximum.")
+    byref = {r["reference"]:r for r in records if r.get("reference")}
+    seen, new, skipped = set(), [], []
+    common = {"kind","title","body","reference","source_ref","resume_condition","institutional_due","followup_policy","due","status"}
+    fields = {"project":common|{"activity","next_review"}, "task":common|{"project_ref","priority","duration","actual_minutes","followup"}}
+    for raw in rows:
+        require(isinstance(raw,dict) and raw.get("kind") in ("project","task"), "Type de référentiel invalide.")
+        require(set(raw)<=fields[raw["kind"]], "Champ de référentiel inconnu.")
+        ref=raw.get("reference")
+        require(isinstance(ref,str) and re.fullmatch(("DOS" if raw["kind"]=="project" else "ACT")+r"-[0-9]{6}",ref), "Référence DOS/ACT obligatoire.")
+        require(ref not in seen, "Référence en double dans le fichier.")
+        seen.add(ref)
+        require("status" in raw, "État explicite obligatoire.")
+    for raw in sorted(rows,key=lambda x:x["kind"]!="project"):
+        ref=raw["reference"]
+        data=dict(raw)
+        project_ref=data.pop("project_ref","")
+        require(isinstance(project_ref,str),"Référence dossier invalide.")
+        if data["kind"]=="task" and project_ref:
+            project=byref.get(project_ref)
+            require(project and project["kind"]=="project" and not project["archived"], "Dossier de rattachement introuvable ou archivé.")
+            data["project"]=project["id"]
+        candidate=clean_record(data)
+        old=byref.get(ref)
+        if old:
+            require(not old["archived"] and old["kind"]==candidate["kind"] and old["title"].casefold().strip()==candidate["title"].casefold().strip() and old.get("project","")==candidate.get("project",""), "Référence existante incompatible : "+ref,409)
+            skipped.append({"reference":ref,"title":old["title"]})
+            continue
+        require(not any(r["kind"]==candidate["kind"] and not r["archived"] and r["title"].casefold().strip()==candidate["title"].casefold().strip() and r["project"]==candidate["project"] for r in records+new), "Titre déjà présent : attribuer sa référence dans Operis avant import.",409)
+        new.append(candidate)
+        byref[ref]=candidate
+    validate_links(records+new)
+    return new,skipped
 
 
 class Store:
@@ -1028,6 +1076,24 @@ class Store:
                 "rev": row["rev"] + bool(new),
                 **state,
             }
+
+    def import_reference(self, owner, id, body):
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT * FROM spaces WHERE id=? AND owner=?",(id,owner)).fetchone()
+            require(row,"Espace introuvable.",404)
+            require(type(body.get("rev")) is int and body["rev"]==row["rev"],"Cette version a changé. Recharge les données.",409)
+            state=relational.read_state(c,row)
+            new,skipped=reference_candidates(body.get("payload"),state["records"])
+            if body.get("confirm") is not True:
+                return {"count":len(new),"skipped":skipped,"preview":[{k:r[k] for k in ("kind","reference","title","status")} for r in new]}
+            if new:
+                state["records"].extend(new)
+                state["journal"].append({"at":now(),"label":"Import référentiel · "+str(len(new))+" objet(s)"})
+                state["journal"]=state["journal"][-1000:]
+                require(len(json.dumps(state,ensure_ascii=False).encode())<=LIMIT,"Espace trop volumineux.")
+                relational.write_state(c,id,state)
+            return {"count":len(new),"skipped":skipped,"id":id,"name":row["name"],"rev":row["rev"]+bool(new),**state}
 
     def save_busy(self, owner, id, rev, day, snapshot):
         with self.db() as c:
@@ -2102,6 +2168,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(
                         201, st.create(owner, string(b.get("name"), 100, True), imported_state(b))
                     )
+                m = re.fullmatch(r"/api/spaces/([a-f0-9]{32})/reference-import", path)
+                if m:
+                    return self.respond(200,st.import_reference(owner,m[1],b))
                 m = re.fullmatch(r"/api/spaces/([a-f0-9]{32})/import-csv", path)
                 if m:
                     return self.respond(200, st.import_csv(owner, m[1], b))

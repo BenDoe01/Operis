@@ -4,6 +4,14 @@
 
 Operis regroupe les projets, les tâches, les rendez-vous et les documents dans des espaces individuels. L’écran **Aujourd’hui** indique les échéances, les relances et le temps disponible. En ouvrant un projet, on retrouve la dernière revue, les décisions prises, les pièces manquantes et les prochaines actions.
 
+## Candidat 1.4.0-rc1 — Plan de charge et référentiel
+
+- Plan de charge jour, semaine, mois et année calculé à partir des objets existants ; les créneaux réservés ne prouvent pas le temps réalisé.
+- Import JSON avec prévisualisation et confirmation : références DOS/ACT, rattachement, contrôle de conflits, aucun écrasement des fiches existantes. Voir [REFERENTIEL.md](REFERENTIEL.md).
+- Durée estimée facultative (les anciennes estimations sont conservées). Recherche par référence, source et condition de reprise.
+- Les créneaux liés suivent le dossier de leur tâche et leur titre suit celui de la tâche lorsque le titre n’a pas été personnalisé.
+- Exports Word et Excel enrichis. Aucun changement de schéma SQLite (v2).
+
 ## Candidat métier 1.3.0-rc1
 
 - Références de dossiers et actions stables et uniques par espace (DOS et ACT).
@@ -69,6 +77,10 @@ Le paquet vise une instance privée. Les tests applicatifs locaux et la validati
 ## English
 
 Operis brings projects, tasks, appointments and documents together in individual workspaces. **Today** shows deadlines, follow-ups and available time. Opening a project brings back the last review, recorded decisions, missing files and next actions.
+
+### Workload and reference register candidate 1.4.0-rc1
+
+Daily, weekly, monthly and yearly workload computed from existing tasks and calendar slots; imported DOS/ACT references are previewed and confirmed without overwriting existing records. Optional estimates, linked calendar metadata updates, enhanced Word and Excel exports. SQLite schema remains v2. See [REFERENTIEL.md](REFERENTIEL.md).
 
 ### Workflow candidate 1.3.0-rc1
 

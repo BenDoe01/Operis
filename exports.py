@@ -13,7 +13,7 @@ CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 def clean(x):
     return "".join(
         c
-        for c in str(x or "")
+        for c in str("" if x is None else x)
         if c in "\t\n\r"
         or ord(c) >= 32
         and ord(c) not in (0xFFFE, 0xFFFF)
@@ -65,6 +65,10 @@ STATUS = {
     "doing": "En cours",
     "waiting": "En attente",
     "done": "Terminé",
+    "suspended": "Suspendu",
+    "cancelled": "Annulé",
+    "not_applicable": "Sans objet",
+    "information": "Information seulement",
 }
 
 
@@ -85,13 +89,23 @@ def docx_report(project, records):
                 add(rp, W, "b")
             add(run, W, "t", {"{http://www.w3.org/XML/1998/namespace}space": "preserve"}, line)
 
-    para(project["title"], large=True)
+    para(" · ".join(filter(None,[project.get("reference"),project["title"]])), large=True)
     para(
         "État du dossier : "
         + STATUS.get(project.get("status"), "")
         + " – échéance : "
         + (project.get("due") or "non renseignée")
     )
+    def workflow(r):
+        for label,key in (("Référence","reference"),("Source","source_ref"),("Condition de reprise","resume_condition"),("Échéance institutionnelle","institutional_due"),("Consigne de relance","followup_policy")):
+            value=r.get(key)
+            if value:
+                para(label+" : "+{"allowed":"Autorisée","forbidden":"Interdite","unspecified":"Non renseignée"}.get(value,value) if key=="followup_policy" else label+" : "+str(value))
+        if r["kind"]=="task":
+            for label,key in (("Estimation (min)","duration"),("Réalisé cumulé (min)","actual_minutes")):
+                value=r.get(key)
+                para(label+" : "+(str(value) if value is not None else "Non renseigné"))
+    workflow(project)
     if project.get("body"):
         para(project["body"])
     for kind, label in [
@@ -124,6 +138,8 @@ def docx_report(project, records):
                     else ""
                 )
             )
+            if kind == "task":
+                workflow(r)
             if kind == "document":
                 para(
                     "Référence : "
@@ -157,6 +173,7 @@ def docx_report(project, records):
 
 def xlsx_tasks(records):
     by = {r["id"]: r["title"] for r in records}
+    refs = {r["id"]: r.get("reference","") for r in records}
     rows = [
         [
             "Titre",
@@ -167,6 +184,7 @@ def xlsx_tasks(records):
             "Priorité",
             "Durée (min)",
             "Interlocuteur",
+            "Référence ACT", "Référence DOS", "Échéance institutionnelle", "Temps réalisé (min)", "Source", "Condition de reprise", "Consigne de relance",
         ]
     ]
     for r in records:
@@ -181,11 +199,12 @@ def xlsx_tasks(records):
                     r["priority"],
                     r["duration"],
                     by.get(r.get("contact"), ""),
+                    r.get("reference",""),refs.get(r.get("project"),""),r.get("institutional_due",""),r.get("actual_minutes"),r.get("source_ref",""),r.get("resume_condition",""),{"allowed":"Autorisée","forbidden":"Interdite","unspecified":"Non renseignée"}.get(r.get("followup_policy"),""),
                 ]
             )
     ws = ET.Element("{" + S + "}worksheet")
     cols = add(ws, S, "cols")
-    for i, w in enumerate([55, 30, 18, 14, 14, 12, 16, 30], 1):
+    for i, w in enumerate([55, 30, 18, 14, 14, 12, 16, 30, 18, 18, 22, 20, 35, 40, 24], 1):
         add(cols, S, "col", {"min": str(i), "max": str(i), "width": str(w), "customWidth": "1"})
     sheet = add(ws, S, "sheetData")
     for idx, vals in enumerate(rows, 1):
@@ -202,7 +221,7 @@ def xlsx_tasks(records):
                     {"{http://www.w3.org/XML/1998/namespace}space": "preserve"},
                     v,
                 )
-    add(ws, S, "autoFilter", {"ref": "A1:H" + str(len(rows))})
+    add(ws, S, "autoFilter", {"ref": "A1:O" + str(len(rows))})
     wb = ET.Element("{" + S + "}workbook")
     sheets = add(wb, S, "sheets")
     add(
