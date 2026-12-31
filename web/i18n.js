@@ -3,6 +3,25 @@
 "use strict";
 const OperisLocale = (() => {
   const en = Object.freeze({
+    "Temps estimé non planifié (actions échues)": "Estimated unscheduled time (due actions)",
+    "Suspendu": "Suspended",
+    "Annulé": "Cancelled",
+    "Sans objet": "Not applicable",
+    "Information seulement": "Information only",
+    "Clos pour l’activité": "Closed for this activity",
+    "Clôturées": "Closed",
+    "Reprise :": "Resume when:",
+    "Référence DOS": "Case reference (DOS)",
+    "Référence ACT": "Action reference (ACT)",
+    "Référence de la source": "Source reference",
+    "Condition de reprise": "Resume condition",
+    "Échéance institutionnelle": "Institutional deadline",
+    "Consigne de relance": "Follow-up instruction",
+    "Non renseignée": "Not specified",
+    "Autorisée": "Allowed",
+    "Interdite": "Forbidden",
+    "Temps réalisé (min, facultatif)": "Actual time (min, optional)",
+
     "Corbeille": "Trash",
     "Corbeille vide.": "Trash is empty.",
     "élément(s)": "item(s)",

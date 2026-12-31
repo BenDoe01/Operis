@@ -35,7 +35,7 @@ const csvStatus = {
   waiting: "En attente",
   done: "Terminé",
 };
-let version = "1.1.0-rc2",
+let version = "1.3.0-rc1",
   statusNames,
   kindNames,
   nav,
@@ -48,6 +48,9 @@ function applyLanguage(code) {
     doing: L("En cours"),
     waiting: L("En attente"),
     done: L("Terminé"),
+    suspended: L("Suspendu"),
+    cancelled: L("Annulé"),
+    not_applicable: L("Sans objet"),
   };
   kindNames = {
     task: L("Tâche"),
@@ -405,8 +408,12 @@ const rec = () => cur?.records.filter((x) => !x.archived) || [],
         a.title.localeCompare(b.title, OperisLocale.locale),
     );
 const contacts = () => rec().filter((x) => x.kind === "contact");
+const finalTask = (x) => ["done", "cancelled", "not_applicable"].includes(x.status);
+const activeProject = (x) => !x.project || by(x.project)?.status === "doing";
+const actionable = (x) => ["todo", "doing"].includes(x.status) && activeProject(x);
+const projectStatus = (p) => p.status === "information" ? L("Information seulement") : p.status === "done" ? L("Clos pour l’activité") : statusNames[p.status];
 const followups = () =>
-  sorted(tasks().filter((x) => x.status === "waiting" && x.followup && x.followup <= today));
+  sorted(tasks().filter((x) => x.status === "waiting" && x.followup_policy === "allowed" && activeProject(x) && by(x.project)?.followup_policy !== "forbidden" && x.followup && x.followup <= today));
 const busySnapshot = () => cur.calendar_busy?.[selectedDay];
 const busyIntervals = () => [
   ...events()
@@ -414,8 +421,8 @@ const busyIntervals = () => [
     .map((e) => ({ start: OperisPlanner.parseTime(e.start), end: e.all_day ? 1440 : OperisPlanner.parseTime(e.end) })),
   ...(busySnapshot()?.ranges || []).map(([start, end]) => ({ start, end })),
 ];
-const openTasks = () => tasks().filter((x) => !["done", "inbox"].includes(x.status)),
-  dueTasks = () => sorted(openTasks().filter((x) => x.due && x.due <= today)),
+const openTasks = () => tasks().filter((x) => !finalTask(x) && x.status !== "inbox"),
+  dueTasks = () => sorted(openTasks().filter((x) => actionable(x) && x.due && x.due <= today)),
   overdue = () => openTasks().filter((x) => x.due && x.due < today),
   inbox = () => tasks().filter((x) => x.status === "inbox");
 function button(text, action, attrs = "", cl = "secondary") {
@@ -482,7 +489,7 @@ function row(r) {
     '<div class="record ' +
     (done ? "completed" : "") +
     '">' +
-    (isTask
+    (isTask && !["cancelled","not_applicable","suspended"].includes(r.status)
       ? '<input class="check" type="checkbox" data-toggle="' +
         r.id +
         ('" aria-label="' + L("Terminer :") + " ") +
@@ -507,9 +514,11 @@ function row(r) {
     esc(r.title) +
     '</div><div class="meta">' +
     label +
-    (isTask && !done && tasks().some(t => t.id !== r.id && t.status !== "done" && t.title.trim().toLocaleLowerCase() === r.title.trim().toLocaleLowerCase() && (t.project || "") === (r.project || "") && (t.due || "") === (r.due || "")) ? '<span class="badge urgent">' + L("Doublon possible") + '</span>' : "") +
+    (isTask && !finalTask(r) && tasks().some(t => t.id !== r.id && !finalTask(t) && t.title.trim().toLocaleLowerCase() === r.title.trim().toLocaleLowerCase() && (t.project || "") === (r.project || "") && (t.due || "") === (r.due || "")) ? '<span class="badge urgent">' + L("Doublon possible") + '</span>' : "") +
+    (r.reference ? "<span>" + esc(r.reference) + "</span>" : "") +
+    (r.resume_condition ? "<span>" + L("Reprise :") + " " + esc(r.resume_condition) + "</span>" : "") +
     (pname(r) ? "<span>" + esc(pname(r)) + "</span>" : "") +
-    (r.followup ? "<span>" + L("Relance :") + " " + esc(niceDate(r.followup)) + "</span>" : "") +
+    (r.followup && r.followup_policy === "allowed" && activeProject(r) && by(r.project)?.followup_policy !== "forbidden" ? "<span>" + L("Relance :") + " " + esc(niceDate(r.followup)) + "</span>" : "") +
     (r.steps?.length
       ? "<span>" +
         L("Étapes :") +
@@ -606,7 +615,7 @@ function planner() {
       '<select name="task"><option value="">' +
       L("Choisir une tâche") +
       "</option>" +
-      sorted(openTasks())
+      sorted(openTasks().filter(actionable))
         .map(
           (t) =>
             '<option value="' +
@@ -686,7 +695,7 @@ function capacityCard() {
       (' min</strong><p class="muted">' + L("Disponibles après marges") + "</p></div><div><strong>") +
       remaining +
       (' min</strong><p class="muted">' +
-        L("Actions échues, non planifiées ce jour") +
+        L("Temps estimé non planifié (actions échues)") +
         '</p></div></div><p class="') +
       (remaining > free ? "error" : "muted") +
       '">' +
@@ -702,8 +711,8 @@ function capacityCard() {
   );
 }
 function guidedCard() {
-  const due = sorted(openTasks().filter((x) => x.status !== "waiting" && x.due && x.due <= today)),
-    others = sorted(openTasks().filter((x) => x.status !== "waiting" && (!x.due || x.due > today))),
+  const due = sorted(openTasks().filter((x) => actionable(x) && x.due && x.due <= today)),
+    others = sorted(openTasks().filter((x) => actionable(x) && (!x.due || x.due > today))),
     t = due[0] || others[0];
   return (
     card(
@@ -787,14 +796,14 @@ function standardToday() {
     '</div><div class="grid"><div class="stack">' +
     card(
       L("À traiter"),
-      quick() + rows(dueTasks().slice(0, 8), L("Aucune échéance urgente.")),
+      quick() + rows(dueTasks().slice(0, 3), L("Aucune échéance urgente.")),
       button(L("Toutes les tâches"), "nav", 'data-view="tasks"', "quiet"),
     ) +
     card(L("Relances à effectuer"), rows(followups(), L("Aucune relance datée à effectuer."))) +
     card(
       L("À reprendre"),
       rows(
-        sorted(openTasks().filter((x) => !x.due || x.due > today)).slice(0, 5),
+        sorted(openTasks().filter((x) => actionable(x) && (!x.due || x.due > today))).slice(0, Math.max(0, 3 - dueTasks().length)),
         L("Aucune autre tâche ouverte."),
       ),
       button(L("Voir les tâches"), "nav", 'data-view="tasks"', "quiet"),
@@ -843,12 +852,12 @@ function tasksPage() {
     list = list.filter(
       (r) =>
         ({
-          open: r.status !== "done",
+          open: !finalTask(r),
           all: true,
-          done: r.status === "done",
+          done: finalTask(r),
           waiting: r.status === "waiting",
-          overdue: r.status !== "done" && r.due && r.due < today,
-          today: r.status !== "done" && r.due === today,
+          overdue: !finalTask(r) && r.due && r.due < today,
+          today: actionable(r) && r.due === today,
         })[filter] ?? true,
     );
   return (
@@ -864,7 +873,7 @@ function tasksPage() {
           ["today", L("Aujourd’hui")],
           ["overdue", L("En retard")],
           ["waiting", L("En attente")],
-          ["done", L("Terminées")],
+          ["done", L("Clôturées")],
           ["all", L("Toutes")],
         ]
           .map(([v, l]) =>
@@ -887,7 +896,7 @@ function projectsPage() {
       return projectsPage();
     }
     const linked = rec().filter((r) => r.project === p.id),
-      active = linked.filter((r) => r.kind === "task" && r.status !== "done"),
+      active = linked.filter((r) => r.kind === "task" && !finalTask(r)),
       due = sorted(active.filter((r) => r.due && r.due <= today)),
       waiting = sorted(active.filter((r) => r.status === "waiting")),
       docs = linked.filter((r) => r.kind === "document"),
@@ -900,7 +909,7 @@ function projectsPage() {
       button(L("← Projets"), "project-back", "", "quiet") +
       titlePage(
         p.title,
-        p.body || statusNames[p.status],
+        [p.reference, projectStatus(p), p.body, p.resume_condition].filter(Boolean).join(" · "),
         button(L("Modifier"), "edit", 'data-id="' + p.id + '"') +
           (!demo
             ? '<a class="secondary" href="/api/spaces/' +
@@ -1060,9 +1069,9 @@ function projectsPage() {
                       '"><span class="badge ' +
                       (p.status === "done" ? "green" : "") +
                       '">' +
-                      esc((p.favorite ? "★ " : "") + statusNames[p.status]) +
+                      esc((p.favorite ? "★ " : "") + projectStatus(p)) +
                       "</span><strong>" +
-                      esc(p.title) +
+                      esc([p.reference, p.title].filter(Boolean).join(" · ")) +
                       '</strong><span class="muted">' +
                       esc(p.body.slice(0, 100)) +
                       ('</span><progress aria-label="' + L("Progression") + '" value="') +
@@ -2086,6 +2095,12 @@ function showEditor(kind, r = null, project = "") {
       [["", L("Sans projet")], ...projects().map((p) => [p.id, p.title])],
       a.project || "",
     );
+  if (kind === "task" || kind === "project")
+    html += inputField("reference", kind === "project" ? L("Référence DOS") : L("Référence ACT"), a.reference || "", "text", a.reference ? 'readonly' : 'maxlength="10"') +
+      inputField("source_ref", L("Référence de la source"), a.source_ref || "", "text", 'maxlength="1000"') +
+      inputField("resume_condition", L("Condition de reprise"), a.resume_condition || "", "text", 'maxlength="1000"') +
+      inputField("institutional_due", L("Échéance institutionnelle"), a.institutional_due || "", "date") +
+      selectField("followup_policy", L("Consigne de relance"), [["unspecified", L("Non renseignée")], ["allowed", L("Autorisée")], ["forbidden", L("Interdite")]], a.followup_policy || "unspecified");
   if (kind === "task")
     html +=
       selectField("status", L("État"), Object.entries(statusNames), a.status) +
@@ -2100,7 +2115,8 @@ function showEditor(kind, r = null, project = "") {
         String(a.priority),
       ) +
       inputField("due", L("Échéance"), a.due, "date") +
-      inputField("duration", L("Durée estimée (min)"), a.duration, "number", 'min="1" max="1440" required');
+      inputField("duration", L("Durée estimée (min)"), a.duration, "number", 'min="1" max="1440" required') +
+      inputField("actual_minutes", L("Temps réalisé (min, facultatif)"), a.actual_minutes ?? "", "number", 'min="0" max="1000000"');
   if (kind === "task")
     html += selectField(
       "repeat",
@@ -2181,7 +2197,9 @@ function showEditor(kind, r = null, project = "") {
         [
           ["doing", L("En cours")],
           ["waiting", L("En attente")],
-          ["done", L("Terminé")],
+          ["done", L("Clos pour l’activité")],
+          ["suspended", L("Suspendu")],
+          ["information", L("Information seulement")],
         ],
         r?.status || "doing",
       );
@@ -2363,9 +2381,10 @@ form.addEventListener("submit", async (e) => {
       if (r.kind === "task") {
         r.priority = Number(r.priority);
         r.duration = Number(r.duration);
+        r.actual_minutes = data.actual_minutes === "" ? null : Number(data.actual_minutes);
         r.repeat_interval = Number(data.repeat_interval || 1);
         if (!editing.r || r.due !== editing.r.due) r.repeat_anchor = Number((r.due || "01").slice(-2));
-        if (!editing.r && tasks().some(t => t.status !== "done" && t.title.trim().toLocaleLowerCase() === r.title.trim().toLocaleLowerCase() && (t.project || "") === (r.project || "") && (t.due || "") === (r.due || ""))) {
+        if (!editing.r && tasks().some(t => !finalTask(t) && t.title.trim().toLocaleLowerCase() === r.title.trim().toLocaleLowerCase() && (t.project || "") === (r.project || "") && (t.due || "") === (r.due || ""))) {
           if (!confirm(L("Une tâche similaire existe déjà. Créer quand même ?"))) return;
         }
         const old = editing.r?.steps || [];
@@ -3316,7 +3335,7 @@ document.addEventListener("click", async (e) => {
     } else if (a === "book" && planResult && planTask) {
       let t = by(planTask),
         r = planResult.suggestions[Number(b.dataset.slot)];
-      if (!t || !r) return;
+      if (!t || !r || !actionable(t)) return;
       const start = OperisPlanner.formatTime(r.start),
         end = OperisPlanner.formatTime(r.end);
       if (
