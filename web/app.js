@@ -35,7 +35,7 @@ const csvStatus = {
   waiting: "En attente",
   done: "Terminé",
 };
-let version = "1.3.0-rc1",
+let version = "1.4.0-rc1",
   statusNames,
   kindNames,
   nav,
@@ -67,6 +67,7 @@ function applyLanguage(code) {
     ["projects", L("Projets"), "folder"],
     ["tasks", L("Tâches"), "check"],
     ["agenda", L("Agenda"), "calendar"],
+    ["workload", L("Plan de charge"), "calendar"],
     ["docs", "Documents", "file"],
     ["notes", L("Notes & décisions"), "note"],
     ["contacts", "Contacts", "inbox"],
@@ -130,6 +131,8 @@ let local = null;
 let docQuery = "",
   docResults = null,
   agendaMode = "day",
+  workloadMode = "week",
+  workloadDay = today,
   docScope = "all",
   docProject = "",
   docLayout = "list",
@@ -625,8 +628,8 @@ function planner() {
             ">" +
             esc(t.title) +
             " · " +
-            t.duration +
-            " min</option>",
+            (t.duration == null ? L("Non estimée") : t.duration + " min") +
+            "</option>",
         )
         .join("") +
       ('</select></label><div class="fields"><label class="field">' +
@@ -638,7 +641,7 @@ function planner() {
       ('"></label><label class="field">' +
         L("Durée (min)") +
         '<input type="number" required min="1" max="1440" name="duration" value="') +
-      (by(planTask)?.duration || 60) +
+      (by(planTask)?.duration ?? "") +
       ('"></label><label class="field">' +
         L("Marge (min)") +
         '<input type="number" required min="0" max="240" name="margin" value="') +
@@ -665,29 +668,11 @@ function metric(label, num, small, action) {
   );
 }
 function capacityCard() {
-  let free = 0;
-  try {
-    free = OperisPlanner.planDay(
-      { start: OperisPlanner.parseTime(cur.prefs.start), end: OperisPlanner.parseTime(cur.prefs.end) },
-      busyIntervals(),
-      1,
-      cur.prefs.margin,
-    ).availableMinutes;
-  } catch {}
-  const remaining = dueTasks()
-    .filter((x) => x.status !== "waiting")
-    .reduce(
-      (n, t) =>
-        n +
-        Math.max(
-          0,
-          t.duration -
-            events()
-              .filter((e) => e.task === t.id)
-              .reduce((a, e) => a + OperisPlanner.parseTime(e.end) - OperisPlanner.parseTime(e.start), 0),
-        ),
-      0,
-    );
+  const projection = OperisPlanner.workload(cur,today,"day",today);
+  const free = projection.free;
+  const due = [...projection.due,...projection.backlog];
+  const remaining = due.reduce((n,r)=>n+(r.remaining??0),0);
+  const unknown = due.filter(r=>r.estimate===null).length;
   return card(
     L("Charge de la journée"),
     '<div class="card-body"><div class="summary"><div><strong>' +
@@ -704,8 +689,9 @@ function capacityCard() {
           " " +
           (remaining - free) +
           (" " + L("min. Reprioriser, sans modifier les échéances."))
-        : L("Charge estimée compatible avec le temps disponible.")) +
+        : unknown ? L("Charge incomplète : certaines actions ne sont pas estimées.") : L("Charge estimée compatible avec le temps disponible.")) +
       "</p>" +
+      (unknown ? "<p class=muted>"+unknown+" "+L("action(s) sans estimation, non comptabilisées.")+"</p>" : "") +
       occupancy() +
       "</div>",
   );
@@ -1117,6 +1103,38 @@ function contactsPage() {
       ),
     )
   );
+}
+function workloadPage() {
+  const w = OperisPlanner.workload(cur,workloadDay,workloadMode,today);
+  const fmt = n => Math.floor(n/60)+" h "+String(n%60).padStart(2,"0");
+  const list = (items) => items.length ? '<div class="card-body workload-list">'+items.slice(0,100).map(r=>{
+    const t=by(r.id);
+    return '<div class="record"><button class="record-main" data-action="edit" data-id="'+esc(t.id)+'"><div class="record-title">'+esc(t.title)+'</div><div class="meta">'+esc([t.reference,pname(t),niceDate(t.due),r.actual===null?L("Temps réalisé non renseigné"):L("Temps réalisé cumulé")+" : "+fmt(r.actual)].filter(Boolean).join(" · "))+'</div></button><span class="badge">'+(r.remaining===null?L("Non estimée"):fmt(r.remaining))+'</span></div>';
+  }).join("")+(items.length>100?'<p>'+L("Voir toutes les tâches pour la liste complète.")+'</p>':"")+'</div>':'<p class="card-body muted">'+L("Aucune action.")+'</p>';
+  const metric = (label,value,detail) => '<div class="metric"><span class="label">'+label+'</span><strong>'+value+'</strong><span class="small">'+detail+'</span></div>';
+  const entries = new Map();
+  for(const r of w.rows.filter(r=>r.planned||r.bucket==="due")){
+    const a=entries.get(r.project)||{booked:0,remaining:0,unknown:0};
+    a.booked+=r.planned; if(r.bucket==="due"){a.remaining+=r.remaining??0;a.unknown+=Number(r.estimate===null);}
+    entries.set(r.project,a);
+  }
+  const projectsTable=[...entries].map(([id,a])=>'<tr><td>'+(id?button(esc(by(id)?.title||L("Sans projet")),"project", 'data-id="'+esc(id)+'"',"quiet"):L("Sans projet"))+'</td><td>'+fmt(a.booked)+'</td><td>'+fmt(a.remaining)+(a.unknown?" + "+a.unknown+" "+L("non estimée(s)"):"")+'</td></tr>').join("");
+  const buckets=new Map();
+  for(const d of w.days){
+    const key=workloadMode==="year"?d.date.slice(0,7):d.date;
+    const a=buckets.get(key)||{nominal:0,available:0,booked:0};
+    a.nominal+=d.nominal;a.available+=d.available;a.booked+=d.booked;buckets.set(key,a);
+  }
+  const timeRows=[...buckets].map(([key,d])=>'<div class="record"><span class="record-main">'+esc(workloadMode==="year"?niceDate(key+"-01",{month:"long",year:"numeric"}):niceDate(key,{weekday:"short",day:"numeric",month:"short"}))+' · '+fmt(d.nominal)+'</span><span class="badge">'+fmt(d.available)+' '+L("libre")+'</span><span class="badge">'+fmt(d.booked)+' '+L("réservé")+'</span></div>').join("");
+  return titlePage(L("Plan de charge"),L("Calculé à partir des tâches et de l’agenda, sans nouvelle saisie."))+
+    '<div class="filterbar">'+[["day","Jour"],["week","Semaine"],["month","Mois"],["year","Année"]].map(([v,l])=>button(L(l),"workload-mode",'data-mode="'+v+'" aria-pressed="'+(workloadMode===v)+'"',workloadMode===v?"primary":"secondary")).join("")+'</div>'+
+    '<div class="date-nav"><input type="date" min="1900-01-01" max="2100-12-31" id="workload-date" aria-label="'+L("Date de référence")+'" value="'+esc(workloadDay)+'">'+button(L("Aujourd’hui"),"workload-today")+'</div>'+
+    '<h2>'+esc(niceDate(w.start,{day:"numeric",month:"long",year:"numeric"}))+' – '+esc(niceDate(w.end,{day:"numeric",month:"long",year:"numeric"}))+'</h2>'+
+    '<div class="summary">'+metric(L("Capacité théorique"),fmt(w.capacity),L("Lundi à vendredi, selon les horaires réglés"))+metric(L("Libre dans les agendas connus"),fmt(w.free),L("Après rendez-vous et marges"))+metric(L("Créneaux de travail réservés"),fmt(w.reserved),L("Ne constitue pas du temps réalisé"))+metric(L("Reste estimé à réserver"),fmt(w.remaining),w.unknown+" "+L("action(s) sans estimation, non comptabilisées."))+'</div>'+
+    '<p class="muted">'+L("Google : instantanés disponibles pour")+" "+w.googleDays+"/"+w.days.length+" "+L("jours. Les disponibilités manquantes ou anciennes restent incertaines. Aucun calcul de congés hors agenda.")+'</p>'+
+    '<p class="muted">'+L("Reste estimé = estimation moins temps réalisé déclaré et créneaux réservés à partir d’aujourd’hui. Le calcul ne déduit pas de temps réalisé non renseigné.")+'</p>'+
+    card(L("Par dossier"),projectsTable?'<div class="card-body" style="overflow:auto"><table><thead><tr><th>'+L("Projet")+'</th><th>'+L("Réservé sur la période")+'</th><th>'+L("Reste des échéances")+'</th></tr></thead><tbody>'+projectsTable+'</tbody></table></div>':'<p class="card-body muted">'+L("Aucune action.")+'</p>')+
+    '<div class="grid"><div class="stack">'+card(L("Échéances de la période")+" · "+w.due.length,list(w.due))+card(L("Échéances antérieures")+" · "+w.backlog.length,list(w.backlog))+'</div><div class="stack">'+card(L("Sans échéance")+" · "+w.undated.length,list(w.undated))+card(L(workloadMode==="year"?"Charge par mois":"Charge par journée"),'<div class="card-body workload-list">'+timeRows+'</div>')+'</div></div>';
 }
 function agendaPage() {
   const modes =
@@ -1839,6 +1857,7 @@ function settingsPage() {
         button(L("Configurer / ouvrir"), "integrations") +
         "</div>",
     ) +
+    (!demo ? card(L("Référentiel métier"),'<div class="card-body"><p>'+L("Importer des dossiers DOS et actions ACT par référence. Les références existantes sont conservées sans mise à jour automatique.")+'</p><label class="field">'+L("Importer un référentiel JSON")+'<input id="reference-import" type="file" accept=".json,application/json"></label></div>'):"")+
     card("Version", '<div class="card-body"><p>Operis ' + esc(version) + "</p></div>") +
     "</div></div>"
   );
@@ -1846,7 +1865,7 @@ function settingsPage() {
 function searchPage() {
   let q = query.toLocaleLowerCase(OperisLocale.locale),
     list = rec().filter((r) =>
-      [r.title, r.body, r.location, r.organisation, r.email, r.phone, r.category, r.tags, pname(r)].some(
+      [r.title, r.body, r.location, r.organisation, r.email, r.phone, r.category, r.tags, r.reference, r.source_ref, r.resume_condition, pname(r)].some(
         (s) => s?.toLocaleLowerCase(OperisLocale.locale).includes(q),
       ),
     );
@@ -1876,6 +1895,7 @@ function render() {
           tasks: tasksPage,
           projects: projectsPage,
           agenda: agendaPage,
+          workload: workloadPage,
           docs: docsPage,
           notes: notesPage,
           journal: journalPage,
@@ -2076,7 +2096,7 @@ function showEditor(kind, r = null, project = "") {
     project,
     status: view === "inbox" ? "inbox" : "todo",
     priority: 2,
-    duration: 60,
+    duration: null,
     date: selectedDay,
     start: "09:00",
     end: "10:00",
@@ -2115,7 +2135,7 @@ function showEditor(kind, r = null, project = "") {
         String(a.priority),
       ) +
       inputField("due", L("Échéance"), a.due, "date") +
-      inputField("duration", L("Durée estimée (min)"), a.duration, "number", 'min="1" max="1440" required') +
+      inputField("duration", L("Durée estimée (min)"), a.duration, "number", 'min="1" max="1440"') +
       inputField("actual_minutes", L("Temps réalisé (min, facultatif)"), a.actual_minutes ?? "", "number", 'min="0" max="1000000"');
   if (kind === "task")
     html += selectField(
@@ -2380,7 +2400,7 @@ form.addEventListener("submit", async (e) => {
       const r = { ...editing.r, ...data, kind: editing.kind };
       if (r.kind === "task") {
         r.priority = Number(r.priority);
-        r.duration = Number(r.duration);
+        r.duration = r.duration === "" ? null : Number(r.duration);
         r.actual_minutes = data.actual_minutes === "" ? null : Number(data.actual_minutes);
         r.repeat_interval = Number(data.repeat_interval || 1);
         if (!editing.r || r.due !== editing.r.due) r.repeat_anchor = Number((r.due || "01").slice(-2));
@@ -2704,7 +2724,7 @@ document.addEventListener("submit", async (e) => {
     if (id === "quick") {
       await mutate({
         action: "upsert",
-        record: { kind: "task", title: d.title, status: "inbox", priority: 2, duration: 60 },
+        record: { kind: "task", title: d.title, status: "inbox", priority: 2, duration: null },
       });
     }
     if (id === "search") {
@@ -2771,6 +2791,8 @@ document.addEventListener("change", async (e) => {
       projectId = "";
       planTask = "";
       await refresh(t.value);
+    } else if (t.id === "workload-date") {
+      workloadDay = t.value && t.validity.valid ? t.value : today; render();
     } else if (t.id === "day") {
       selectedDay = t.value || today;
       render();
@@ -2785,7 +2807,7 @@ document.addEventListener("change", async (e) => {
     } else if (t.matches('#planner-form select[name="task"]')) {
       planTask = t.value;
       let duration = $("#planner-form input[name=duration]");
-      if (by(planTask)) duration.value = by(planTask).duration;
+      if (by(planTask)) duration.value = by(planTask).duration ?? "";
       planResult = null;
       $("#planner-result").textContent = "";
     } else if (t.closest("#planner-form")) {
@@ -2867,6 +2889,21 @@ document.addEventListener("change", async (e) => {
       } finally {
         busy = false;
       }
+    } else if (t.id === "reference-import" && t.files[0] && !demo) {
+      if(busy)return;
+      busy=true;
+      try {
+        const file=t.files[0];
+        if(file.size>1000000)throw Error(L("Fichier trop volumineux."));
+        const payload=JSON.parse(await file.text());
+        const id=cur.id,rev=cur.rev,path="/api/spaces/"+id+"/reference-import";
+        const preview=await api(path,{payload,rev});
+        const lines=preview.preview.map(r=>r.reference+" · "+r.title+" · "+(statusNames[r.status]||r.status));
+        if(preview.count && confirm(preview.count+" "+L("objet(s) à créer")+" · "+preview.skipped.length+" "+L("référence(s) existante(s) conservée(s)")+"\n"+lines.join("\n")+"\n"+L("Confirmer l’import ?"))){
+          const result=await api(path,{payload,rev,confirm:true});
+          if(cur.id===id){cur=result;render();notify(L("Enregistré."));}
+        }else if(!preview.count)notify(L("Aucun nouvel objet à importer."));
+      }finally{busy=false;t.value="";}
     } else if (t.id === "import" && t.files[0]) {
       let file = t.files[0];
       if (file.size > 4 * 1024 * 1024) throw Error(L("Fichier trop volumineux."));
@@ -3301,6 +3338,10 @@ document.addEventListener("click", async (e) => {
         await mutate({ action: "archive", id: b.dataset.id });
         dialog.close();
       }
+    } else if (a === "workload-mode") {
+      workloadMode=b.dataset.mode; render();
+    } else if (a === "workload-today") {
+      workloadDay=today; render();
     } else if (a === "agenda-mode") {
       agendaMode = b.dataset.mode;
       render();
