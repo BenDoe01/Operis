@@ -1,4 +1,6 @@
-# Base de données / Database — 1.2.0-rc1
+# Base de données / Database — 1.3.0-rc1
+
+Schéma 2 : colonnes métier facultatives dans projects et tasks ; index uniques partiels par espace sur les références non vides. Les valeurs historiques absentes restent absentes. Le temps réalisé est nul si non renseigné (distinct de zéro). Migration transactionnelle de v1 vers v2 ; restauration de v0 toujours prise en charge.
 
 ## Français
 

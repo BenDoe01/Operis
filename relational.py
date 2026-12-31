@@ -6,11 +6,12 @@ The JSON API continues to be a projection, never the canonical object collection
 import json
 import sqlite3
 
-SCHEMA = 1
+SCHEMA = 2
+WORKFLOW_FIELDS = {"reference":"TEXT","source_ref":"TEXT","resume_condition":"TEXT","institutional_due":"TEXT","followup_policy":"TEXT"}
 # Explicit scalar fields (other bounded, structured properties are per-object extensions).
 DETAILS = {
-    "project": ("projects", {"activity":"TEXT","status":"TEXT","due":"TEXT","next_review":"TEXT","favorite":"BOOL","reviewed_at":"TEXT","document_aliases":"TEXT"}),
-    "task": ("tasks", {"status":"TEXT","priority":"INTEGER","due":"TEXT","duration":"INTEGER","followup":"TEXT","contact":"REF","parent":"REF","repeat":"TEXT","repeat_interval":"INTEGER","repeat_until":"TEXT","repeat_anchor":"INTEGER","series_next":"TEXT"}),
+    "project": ("projects", {"activity":"TEXT","status":"TEXT","due":"TEXT","next_review":"TEXT","favorite":"BOOL","reviewed_at":"TEXT","document_aliases":"TEXT", **WORKFLOW_FIELDS}),
+    "task": ("tasks", {"status":"TEXT","priority":"INTEGER","due":"TEXT","duration":"INTEGER","followup":"TEXT","contact":"REF","parent":"REF","repeat":"TEXT","repeat_interval":"INTEGER","repeat_until":"TEXT","repeat_anchor":"INTEGER","series_next":"TEXT", **WORKFLOW_FIELDS,"actual_minutes":"INTEGER"}),
     "event": ("calendar_events", {"date":"TEXT","end_date":"TEXT","all_day":"BOOL","busy":"BOOL","category":"TEXT","start":"TEXT","end":"TEXT","task":"REF","margin":"INTEGER","google_sync":"BOOL"}),
     "document": ("documents", {"check":"TEXT","location":"TEXT","category":"TEXT","classification":"TEXT","tags":"TEXT"}),
     "contact": ("contacts", {"organisation":"TEXT","email":"TEXT","phone":"TEXT"}),
@@ -29,9 +30,9 @@ def schema_version(c):
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").fetchone():
         return 0
     versions = [r[0] for r in c.execute("SELECT version FROM schema_migrations ORDER BY version")]
-    if versions != list(range(1, SCHEMA + 1)):
+    if not versions or versions[-1] > SCHEMA or versions != list(range(1, versions[-1] + 1)):
         raise ValueError("Version de schéma inconnue ou incomplète.")
-    return SCHEMA
+    return versions[-1]
 
 
 def create_schema(c):
@@ -62,6 +63,7 @@ def create_schema(c):
     c.execute("""CREATE TABLE journal_entries(
       space TEXT NOT NULL REFERENCES spaces(id), position INTEGER NOT NULL, at TEXT NOT NULL, label TEXT NOT NULL,
       record TEXT, project TEXT, extension TEXT NOT NULL CHECK(json_valid(extension)), PRIMARY KEY(space,position))""")
+    create_workflow_indexes(c)
     for sql in (
         "CREATE INDEX records_project ON records(space,project_id,archived,kind)",
         "CREATE INDEX records_kind ON records(space,kind,archived,position)",
@@ -71,6 +73,11 @@ def create_schema(c):
         "CREATE INDEX documents_category ON documents(space,category)",
     ):
         c.execute(sql)
+
+
+def create_workflow_indexes(c):
+    for table in ("projects", "tasks"):
+        c.execute(f"CREATE UNIQUE INDEX {table}_business_reference ON {table}(space,reference) WHERE reference IS NOT NULL AND reference!=''")
 
 
 def read_state(c, row, *, legacy=False):
@@ -94,6 +101,8 @@ def read_state(c, row, *, legacy=False):
                 raise ValueError("Type relationnel incohérent.")
             seen.add(rid)
             for field, typ in fields.items():
+                if field not in row_detail.keys():
+                    continue
                 value = row_detail[field]
                 if value is not None:
                     item[field] = bool(value) if typ == "BOOL" else value
@@ -171,7 +180,16 @@ def write_state(c, space, state, *, old=None, bump=True):
 
 def migrate(c, validate, now):
     """Run inside BEGIN IMMEDIATE. Preserve all IDs, revision counters and payloads."""
-    if schema_version(c):
+    version = schema_version(c)
+    if version == SCHEMA:
+        return
+    if version == 1:
+        for kind in ("project", "task"):
+            table, fields = DETAILS[kind]
+            for field in list(WORKFLOW_FIELDS) + (["actual_minutes"] if kind == "task" else []):
+                c.execute(f'ALTER TABLE {table} ADD COLUMN "{field}" {fields[field]}')
+        create_workflow_indexes(c)
+        c.execute("INSERT INTO schema_migrations VALUES (?,?)", (2,now()))
         return
     old = [(r["id"],json.loads(r["state"])) for r in c.execute("SELECT id,state FROM spaces")]
     for _, state in old:
@@ -185,7 +203,8 @@ def migrate(c, validate, now):
             raise ValueError("Migration non fidèle : transaction annulée.")
     if c.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("Migration : liaison incohérente.")
-    c.execute("INSERT INTO schema_migrations VALUES (?,?)", (SCHEMA,now()))
+    for version in range(1, SCHEMA + 1):
+        c.execute("INSERT INTO schema_migrations VALUES (?,?)", (version,now()))
 
 
 def create_space(c, space, owner, name, state):

@@ -19,7 +19,7 @@ from version import VERSION
 LIMIT = 4 * 1024 * 1024
 UPLOAD_LIMIT = ((advanced.MAX_FILE + 2) // 3) * 4 + 128 * 1024
 KINDS = {"task", "project", "note", "document", "event", "decision", "contact"}
-STATUSES = {"inbox", "todo", "doing", "waiting", "done"}
+STATUSES = {"inbox", "todo", "doing", "waiting", "done", "suspended", "cancelled", "not_applicable"}
 DEFAULT_PREFS = {
     "start": "09:00",
     "end": "17:00",
@@ -137,6 +137,17 @@ def clean_record(raw, old=None, keep_id=False):
         require(isinstance(group, str) and re.fullmatch(r"[a-f0-9]{32}",group) and record["archived"], "Corbeille incohérente.")
         record["trash_group"] = group
         record["trashed_at"] = string(source.get("trashed_at",""),40,True)
+    if kind in ("project", "task"):
+        previous = old or {}
+        ref = string(raw.get("reference", previous.get("reference", "")), 10)
+        require(not ref or re.fullmatch(("DOS" if kind == "project" else "ACT") + r"-[0-9]{6}", ref), "Référence métier invalide.")
+        require(not previous.get("reference") or previous["reference"] == ref, "Référence métier stable : modification interdite.")
+        record["reference"] = ref
+        for field in ("source_ref", "resume_condition"):
+            record[field] = string(raw.get(field, previous.get(field, "")), 1000)
+        record["institutional_due"] = date(raw.get("institutional_due", previous.get("institutional_due", "")))
+        record["followup_policy"] = raw.get("followup_policy", previous.get("followup_policy", "unspecified"))
+        require(record["followup_policy"] in ("unspecified", "allowed", "forbidden"), "Consigne de relance invalide.")
     if kind == "project":
         require(not record["project"], "Projet parent non pris en charge.")
         record["activity"] = string(raw.get("activity", ""), 80)
@@ -144,7 +155,7 @@ def clean_record(raw, old=None, keep_id=False):
             raw.get("document_aliases", old.get("document_aliases", "") if old else ""), 500
         )
         record["status"] = raw.get("status", "doing")
-        require(record["status"] in ["doing", "waiting", "done"])
+        require(record["status"] in ["doing", "waiting", "done", "suspended", "information"])
         record["due"] = date(raw.get("due", ""))
         record["next_review"] = date(raw.get("next_review", ""))
         fav = raw.get("favorite", False)
@@ -163,6 +174,8 @@ def clean_record(raw, old=None, keep_id=False):
         record["priority"] = integer(raw.get("priority", 2), 1, 3)
         record["due"] = date(raw.get("due", ""))
         record["duration"] = integer(raw.get("duration", 60), 1, 1440)
+        actual = raw.get("actual_minutes", (old or {}).get("actual_minutes"))
+        record["actual_minutes"] = None if actual is None else integer(actual, 0, 1000000)
         record["followup"] = date(raw.get("followup", ""))
         record["contact"] = string(raw.get("contact", ""), 32)
         record["parent"] = string(raw.get("parent", ""), 32)
@@ -295,6 +308,8 @@ def validate_links(records):
     require(len(by) == len(records), "Identifiants en double.")
     refs = [(r["external"]["provider"], r["external"]["key"]) for r in records if r.get("external")]
     require(len(refs) == len(set(refs)), "Références externes en double.")
+    business = [r["reference"] for r in records if r.get("reference")]
+    require(len(business) == len(set(business)), "Référence métier en double.")
     for r in records:
         if r["project"]:
             p = by.get(r["project"])
@@ -338,6 +353,10 @@ def new_state():
     return {"records": [], "journal": [], "prefs": dict(DEFAULT_PREFS), "calendar_busy": {}}
 
 
+def project_active(task, records):
+    return not task.get("project") or any(p["id"] == task["project"] and p["kind"] == "project" and not p["archived"] and p["status"] == "doing" for p in records)
+
+
 def apply_change(state, body):
     require(isinstance(body, dict))
     action = body.get("action")
@@ -353,6 +372,9 @@ def apply_change(state, body):
         item = clean_record(raw, old)
         if item["kind"] == "event" and item.get("task"):
             require(not item["all_day"], "Une tâche planifiée exige des heures.")
+            if not old or any(old.get(k) != item.get(k) for k in ("task", "project", "date", "end_date", "start", "end")):
+                task = next((r for r in records if r["id"] == item["task"] and r["kind"] == "task"), None)
+                require(task and not task["archived"] and task["status"] in ("todo", "doing") and project_active(task, records), "Cette action n’est pas planifiable dans son état actuel.", 409)
 
             def minute(v):
                 return int(v[:2]) * 60 + int(v[3:])
@@ -392,7 +414,8 @@ def apply_change(state, body):
             and item["status"] == "done"
             and item.get("repeat") != "none"
             and not item.get("series_next")
-            and (not old or old["status"] != "done")
+            and (not old or old["status"] in ("inbox", "todo", "doing"))
+            and project_active(item, records)
         ):
             d = dt.date.fromisoformat(item["due"])
             repeat, interval = item["repeat"], item["repeat_interval"]
@@ -413,10 +436,10 @@ def apply_change(state, body):
             if not item["repeat_until"] or next_due.isoformat() <= item["repeat_until"]:
                 successor = clean_record({
                     **item, "status": "todo", "due": next_due.isoformat(), "followup": "",
-                    "parent": "", "steps": [{"title": x["title"], "done": False} for x in item["steps"]],
+                    "parent": "", "reference": "", "actual_minutes": None, "institutional_due": "", "resume_condition": "", "followup_policy": "unspecified", "steps": [{"title": x["title"], "done": False} for x in item["steps"]],
                 })
                 existing = next((x for x in records if x["kind"] == "task" and not x["archived"]
-                    and x["status"] != "done" and x["title"].casefold().strip() == successor["title"].casefold().strip()
+                    and x["status"] in ("todo","doing","waiting","inbox") and x["title"].casefold().strip() == successor["title"].casefold().strip()
                     and x.get("project") == successor.get("project") and x.get("due") == successor["due"]
                     and x.get("repeat") == successor["repeat"] and x.get("repeat_interval",1) == successor["repeat_interval"]), None)
                 item["series_next"] = existing["id"] if existing else successor["id"]

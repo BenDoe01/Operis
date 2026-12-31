@@ -4,6 +4,15 @@
 
 Operis regroupe les projets, les tâches, les rendez-vous et les documents dans des espaces individuels. L’écran **Aujourd’hui** indique les échéances, les relances et le temps disponible. En ouvrant un projet, on retrouve la dernière revue, les décisions prises, les pièces manquantes et les prochaines actions.
 
+## Candidat métier 1.3.0-rc1
+
+- Références de dossiers et actions stables et uniques par espace (DOS et ACT).
+- Distinction entre échéance de travail et échéance institutionnelle, source, condition de reprise et consigne de relance.
+- États suspendu, information, annulé et sans objet ; une action non planifiable n’est pas proposée dans le planificateur.
+- Temps réalisé facultatif, indépendant du temps estimé et des créneaux réservés.
+- Trois actions au maximum dans les listes de travail du tableau de bord. Pas d’envoi automatique de relances.
+- Migration SQLite v1 vers v2 sans réécriture des objets historiques ; recette sur copie avant déploiement.
+
 ## Candidat relationnel 1.2.0-rc1
 
 Migration SQLite vers des tables métier, références typées et journal relationnel.
@@ -60,6 +69,10 @@ Le paquet vise une instance privée. Les tests applicatifs locaux et la validati
 ## English
 
 Operis brings projects, tasks, appointments and documents together in individual workspaces. **Today** shows deadlines, follow-ups and available time. Opening a project brings back the last review, recorded decisions, missing files and next actions.
+
+### Workflow candidate 1.3.0-rc1
+
+Stable case/action references, explicit follow-up instructions, separate institutional deadlines and actual time, blocked planning for inactive cases, and at most three suggested actions on the dashboard. SQLite migration from schema 1 to 2; test on a backup before deployment.
 
 ### Relational candidate 1.2.0-rc1
 
