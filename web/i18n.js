@@ -3,6 +3,25 @@
 "use strict";
 const OperisLocale = (() => {
   const en = Object.freeze({
+    "Séries à vérifier":"Series to review",
+    "occurrences conservées":"retained occurrences",
+    "Dates ou liens incohérents":"Inconsistent dates or links",
+    "Série arrêtée":"Series stopped",
+    "Arrêter la série":"Stop series",
+    "Date théorique :":"Scheduled occurrence:",
+    "Date théorique de l’occurrence":"Scheduled occurrence date",
+    "Dernière relance déclarée :":"Last reported follow-up:",
+    "Relance effectuée":"Follow-up completed",
+    "Arrêter les futures répétitions de cette série ? Aucune fiche ne sera supprimée.":"Stop future repetitions of this series? No records will be deleted.",
+    "Enregistrer la relance déjà effectuée et libérer sa date ? Aucun message ne sera envoyé.":"Record the follow-up already completed and clear its date? No message will be sent.",
+    "Relance enregistrée":"Follow-up recorded",
+    "Arrêt de série":"Series stopped",
+    "Changement d’état":"Status change",
+    "Série incohérente : arrêter la série avant de poursuivre.":"Inconsistent series: stop the series before continuing.",
+    "Série arrêtée : créer une nouvelle tâche pour reprendre.":"Series stopped: create a new task to restart.",
+    "Occurrence semblable dans une autre série : vérifier les doublons.":"Similar occurrence in another series: review possible duplicates.",
+    "Relance non autorisée ou non planifiée.":"Follow-up not allowed or scheduled.",
+
     "Temps réalisé non renseigné":"Actual time not entered",
     "Temps réalisé cumulé":"Cumulative reported actual time",
     "Charge par mois":"Monthly workload",

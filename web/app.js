@@ -392,7 +392,7 @@ function notify(text) {
 }
 function err(e) {
   notify(e.message || L("Une erreur est survenue."));
-  if (e.status === 409) notify(L("Conflit de version : recharge la page avant de recommencer."));
+  if (e.status === 409 && !e.message) notify(L("Conflit de version : recharge la page avant de recommencer."));
 }
 const rec = () => cur?.records.filter((x) => !x.archived) || [],
   by = (id) => rec().find((x) => x.id === id),
@@ -417,6 +417,38 @@ const actionable = (x) => ["todo", "doing"].includes(x.status) && activeProject(
 const projectStatus = (p) => p.status === "information" ? L("Information seulement") : p.status === "done" ? L("Clos pour l’activité") : statusNames[p.status];
 const followups = () =>
   sorted(tasks().filter((x) => x.status === "waiting" && x.followup_policy === "allowed" && activeProject(x) && by(x.project)?.followup_policy !== "forbidden" && x.followup && x.followup <= today));
+// Read-only audit over historical and archived occurrences, not only open tasks.
+function recurrenceAudit(records) {
+  const all = records.filter(r=>r.kind==="task");
+  const byId = new Map(all.map(r=>[r.id,r]));
+  const edges = new Map(all.map(r=>[r.id,new Set()]));
+  const roots = new Map(), visited = new Set(), groups = [];
+  function connect(a,b) { edges.get(a).add(b); edges.get(b).add(a); }
+  for(const r of all) {
+    if(byId.has(r.series_next)) connect(r.id,r.series_next);
+    if(r.series_id) { if(roots.has(r.series_id)) connect(r.id,roots.get(r.series_id)); else roots.set(r.series_id,r.id); }
+  }
+  for(const r of all) {
+    if(visited.has(r.id)) continue;
+    const pending=[r.id], members=[];
+    while(pending.length) { const id=pending.pop(); if(visited.has(id)) continue; visited.add(id); members.push(byId.get(id)); pending.push(...edges.get(id)); }
+    if(!members.some(x=>x.series_id||x.series_next||(x.repeat&&x.repeat!=="none"))) continue;
+    const dates=members.map(x=>x.occurrence_date||x.due||""), parents=new Map();
+    const identities=new Set(members.map(x=>x.series_id).filter(Boolean));
+    const backwards=members.some(x=>x.series_next&&(!byId.has(x.series_next)||(byId.get(x.series_next).occurrence_date||byId.get(x.series_next).due||"")<=(x.occurrence_date||x.due||"")));
+    for(const x of members) if(x.series_next) parents.set(x.series_next,(parents.get(x.series_next)||0)+1);
+    const duplicate=dates.some(d=>!d)||new Set(dates).size!==dates.length;
+    const broken=backwards||duplicate||identities.size>1||[...parents.values()].some(n=>n>1);
+    const stopped=members.some(x=>x.series_stopped);
+    if(broken) groups.push({r,members,stopped});
+  }
+  return groups;
+}
+function recurrenceCard(){
+  const groups=recurrenceAudit(cur.records||[]);
+  if(!groups.length) return "";
+  return card(L("Séries à vérifier"),groups.map(g=>'<div class="record"><div class="record-main"><div class="record-title">'+esc(g.r.title)+'</div><div class="meta">'+esc(g.members.length+" "+L("occurrences conservées"))+" · "+esc(L(g.stopped?"Série arrêtée":"Dates ou liens incohérents"))+'</div></div>'+(!demo&&!g.stopped?button(L("Arrêter la série"),"stop-series",'data-id="'+esc(g.r.id)+'"',"secondary"):"")+'</div>').join(""));
+}
 const busySnapshot = () => cur.calendar_busy?.[selectedDay];
 const busyIntervals = () => [
   ...events()
@@ -518,6 +550,9 @@ function row(r) {
     '</div><div class="meta">' +
     label +
     (isTask && !finalTask(r) && tasks().some(t => t.id !== r.id && !finalTask(t) && t.title.trim().toLocaleLowerCase() === r.title.trim().toLocaleLowerCase() && (t.project || "") === (r.project || "") && (t.due || "") === (r.due || "")) ? '<span class="badge urgent">' + L("Doublon possible") + '</span>' : "") +
+    (r.occurrence_date && r.occurrence_date !== r.due ? "<span>"+L("Date théorique :")+" "+esc(niceDate(r.occurrence_date))+"</span>" : "") +
+    (r.series_stopped ? "<span>"+L("Série arrêtée")+"</span>" : "") +
+    (r.last_followup_at ? "<span>"+L("Dernière relance déclarée :")+" "+esc(new Date(r.last_followup_at).toLocaleDateString(OperisLocale.locale))+"</span>" : "") +
     (r.reference ? "<span>" + esc(r.reference) + "</span>" : "") +
     (r.resume_condition ? "<span>" + L("Reprise :") + " " + esc(r.resume_condition) + "</span>" : "") +
     (pname(r) ? "<span>" + esc(pname(r)) + "</span>" : "") +
@@ -538,7 +573,12 @@ function row(r) {
     (r.kind === "event"
       ? "<span>" + esc(niceDate(r.date)) + " · " + (r.all_day ? L("Journée entière") + (r.end_date !== r.date ? " – " + esc(niceDate(r.end_date)) : "") : esc(r.start) + "–" + esc(r.end)) + "</span>"
       : "") +
-    "</div></button></div>"
+    "</div></button>" +
+    (!demo && isTask && r.status==="waiting" && r.followup && r.followup_policy==="allowed" && activeProject(r) && by(r.project)?.followup_policy!=="forbidden"
+       ? button(L("Relance effectuée"),"followup-done",'data-id="'+esc(r.id)+'"',"quiet") : "") +
+    (!demo && isTask && !r.series_stopped && !finalTask(r) && r.repeat && r.repeat!=="none"
+       ? button(L("Arrêter la série"),"stop-series",'data-id="'+esc(r.id)+'"',"quiet") : "") +
+    "</div>"
   );
 }
 const rows = (list, empty = L("Rien à afficher.")) =>
@@ -868,6 +908,7 @@ function tasksPage() {
           .join("") +
         "</div>"
       : "") +
+    (!isInbox ? recurrenceCard() : "") +
     card(
       isInbox ? L("À qualifier") : L("Liste des tâches"),
       (isInbox ? quick() : "") + rows(sorted(list), L("Aucune tâche dans cette vue.")),
@@ -2150,7 +2191,7 @@ function showEditor(kind, r = null, project = "") {
         ["yearly", L("Chaque année")],
       ],
       a.repeat || "none",
-    ) + inputField("repeat_interval", L("Intervalle de répétition"), a.repeat_interval || 1, "number", 'min="1" max="52" required') +
+    ) + (a.occurrence_date ? inputField("scheduled_readonly", L("Date théorique de l’occurrence"), a.occurrence_date, "date", "disabled") : "") + inputField("repeat_interval", L("Intervalle de répétition"), a.repeat_interval || 1, "number", 'min="1" max="52" required') +
       inputField("repeat_until", L("Fin de répétition (facultative)"), a.repeat_until || "", "date");
   if (kind === "task")
     html +=
@@ -2403,7 +2444,7 @@ form.addEventListener("submit", async (e) => {
         r.duration = r.duration === "" ? null : Number(r.duration);
         r.actual_minutes = data.actual_minutes === "" ? null : Number(data.actual_minutes);
         r.repeat_interval = Number(data.repeat_interval || 1);
-        if (!editing.r || r.due !== editing.r.due) r.repeat_anchor = Number((r.due || "01").slice(-2));
+        if (!editing.r || (!editing.r.occurrence_date && r.due !== editing.r.due)) r.repeat_anchor = Number((r.due || "01").slice(-2));
         if (!editing.r && tasks().some(t => !finalTask(t) && t.title.trim().toLocaleLowerCase() === r.title.trim().toLocaleLowerCase() && (t.project || "") === (r.project || "") && (t.due || "") === (r.due || ""))) {
           if (!confirm(L("Une tâche similaire existe déjà. Créer quand même ?"))) return;
         }
@@ -2957,6 +2998,10 @@ document.addEventListener("click", async (e) => {
         render();
       }
       $("h1")?.focus();
+    } else if (a === "stop-series") {
+      if(confirm(L("Arrêter les futures répétitions de cette série ? Aucune fiche ne sera supprimée."))) await mutate({action:"stop_series",id:b.dataset.id,confirm:true});
+    } else if (a === "followup-done") {
+      if(confirm(L("Enregistrer la relance déjà effectuée et libérer sa date ? Aucun message ne sera envoyé."))) await mutate({action:"followup_done",id:b.dataset.id});
     } else if (a === "refresh-data") {
       if (!await refreshRevision({force: true, quiet: false})) notify(L("Vérification terminée."));
     } else if (a === "integrations") {
