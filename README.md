@@ -4,6 +4,10 @@
 
 Operis regroupe les projets, les tâches, les rendez-vous et les documents dans des espaces individuels. L’écran **Aujourd’hui** indique les échéances, les relances et le temps disponible. En ouvrant un projet, on retrouve la dernière revue, les décisions prises, les pièces manquantes et les prochaines actions.
 
+## Candidat 1.5.0-rc1 — Récurrences et relances
+
+Les nouvelles séries disposent d’une identité stable et d’une date théorique d’occurrence indépendante de l’échéance. Une collision entre séries distinctes bloque la génération plutôt que de fusionner des tâches par titre. Les chaînes anciennes cohérentes sont adoptées lors d’une modification ; les chaînes anormales restent intactes, apparaissent dans Tâches et peuvent être arrêtées sans suppression. Les relances déclarées sont inscrites au journal sans créer de tâche ou envoyer de message. Le journal indique les transitions d’état. Le schéma SQLite reste en version 2 : les métadonnées sont enregistrées dans les extensions transactionnelles des objets. La reprise d’une série arrêtée nécessite une nouvelle tâche ; la réparation automatique des dates historiques n’est pas effectuée.
+
 ## Candidat 1.4.0-rc1 — Plan de charge et référentiel
 
 - Plan de charge jour, semaine, mois et année calculé à partir des objets existants ; les créneaux réservés ne prouvent pas le temps réalisé.
@@ -77,6 +81,10 @@ Le paquet vise une instance privée. Les tests applicatifs locaux et la validati
 ## English
 
 Operis brings projects, tasks, appointments and documents together in individual workspaces. **Today** shows deadlines, follow-ups and available time. Opening a project brings back the last review, recorded decisions, missing files and next actions.
+
+### Recurrence and follow-up candidate 1.5.0-rc1
+
+New series have a stable identity and a theoretical occurrence date independent of the editable deadline. A collision between separate series blocks generation instead of merging by title. Consistent legacy chains are adopted at edit time; inconsistent chains are retained, flagged in Tasks and can be stopped without deletion. Reported follow-ups are journaled without creating tasks or sending messages. Status transitions are recorded. SQLite schema remains version 2: recurrence metadata use transactional object extensions. Restarting a stopped series requires a new task; historical dates are not automatically repaired.
 
 ### Workload and reference register candidate 1.4.0-rc1
 

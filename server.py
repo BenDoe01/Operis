@@ -182,9 +182,10 @@ def clean_record(raw, old=None, keep_id=False):
         record["parent"] = string(raw.get("parent", ""), 32)
         record["repeat"] = raw.get("repeat", "none")
         require(record["repeat"] in ("none", "daily", "weekdays", "weekly", "monthly", "yearly"), "Récurrence inconnue.")
-        record["repeat_interval"] = integer(raw.get("repeat_interval", 1), 1, 52)
+        record["repeat_interval"] = integer(1 if raw.get("repeat_interval") is None else raw["repeat_interval"], 1, 52)
         record["repeat_until"] = date(raw.get("repeat_until", ""))
-        require(not record["repeat_until"] or not record["due"] or record["repeat_until"] >= record["due"], "Fin de répétition avant l’échéance.")
+        scheduled = (old or {}).get("occurrence_date") or (raw.get("occurrence_date") if keep_id else "") or record["due"]
+        require(not record["repeat_until"] or not scheduled or record["repeat_until"] >= scheduled, "Fin de répétition avant l’échéance.")
         record["repeat_anchor"] = integer(raw.get("repeat_anchor", int(record["due"][-2:]) if record["due"] else 1), 1, 31)
         require(
             record["repeat"] == "none" or record["due"],
@@ -208,6 +209,20 @@ def clean_record(raw, old=None, keep_id=False):
             if keep_id
             else ""
         )
+        # Server-owned recurrence identity and last follow-up marker, preserved in backups.
+        trusted = old if old is not None else raw if keep_id else {}
+        if trusted.get("series_id"):
+            series = trusted["series_id"]
+            require(isinstance(series, str) and re.fullmatch(r"[a-f0-9]{32}", series), "Identité de série invalide.")
+            record["series_id"] = series
+            record["occurrence_date"] = date(trusted.get("occurrence_date"))
+            require(record["occurrence_date"], "Date théorique manquante.")
+            record["repeat_anchor"] = int(record["occurrence_date"][-2:]) if not trusted.get("repeat_anchor") else integer(trusted["repeat_anchor"], 1, 31)
+        if trusted.get("series_stopped"):
+            require(trusted["series_stopped"] is True, "Arrêt de série invalide.")
+            record["series_stopped"] = True
+        if trusted.get("last_followup_at"):
+            record["last_followup_at"] = string(trusted["last_followup_at"], 40, True)
     if kind == "document":
         record["check"] = raw.get("check", "unverified")
         require(record["check"] in ["expected", "unverified", "verified"])
@@ -311,6 +326,8 @@ def validate_links(records):
     require(len(refs) == len(set(refs)), "Références externes en double.")
     business = [r["reference"] for r in records if r.get("reference")]
     require(len(business) == len(set(business)), "Référence métier en double.")
+    occurrences = [(r["series_id"], r.get("occurrence_date")) for r in records if r["kind"] == "task" and r.get("series_id")]
+    require(len(occurrences) == len(set(occurrences)), "Occurrences de série en double.")
     for r in records:
         if r["project"]:
             p = by.get(r["project"])
@@ -358,6 +375,81 @@ def project_active(task, records):
     return not task.get("project") or any(p["id"] == task["project"] and p["kind"] == "project" and not p["archived"] and p["status"] == "doing" for p in records)
 
 
+def recurrence_component(records, task):
+    """Include archived/closed rows and backwards links. Never infer identity from title."""
+    tasks = {r["id"]: r for r in records if r["kind"] == "task"}
+    neighbors = {k: set() for k in tasks}
+    series = {}
+    for key, row in tasks.items():
+        next_id = row.get("series_next")
+        if next_id in tasks:
+            neighbors[key].add(next_id)
+            neighbors[next_id].add(key)
+        if row.get("series_id"):
+            previous = series.setdefault(row["series_id"], key)
+            neighbors[key].add(previous)
+            neighbors[previous].add(key)
+    seen, pending = set(), [task["id"]]
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        pending.extend(neighbors[key] - seen)
+    return [r for key, r in tasks.items() if key in seen]
+
+
+def recurrence_issues(component):
+    by_id = {r["id"]: r for r in component}
+    dates = [r.get("occurrence_date") or r.get("due") for r in component]
+    parents = {}
+    identities = {r["series_id"] for r in component if r.get("series_id")}
+    bad = len(identities) > 1 or any(not d for d in dates) or len(set(dates)) != len(dates)
+    for r in component:
+        n = r.get("series_next")
+        if not n:
+            continue
+        if n not in by_id:
+            bad = True
+            continue
+        parents[n] = parents.get(n, 0) + 1
+        child = by_id[n]
+        if (child.get("occurrence_date") or child.get("due") or "") <= (r.get("occurrence_date") or r.get("due") or ""):
+            bad = True
+    return bad or any(n > 1 for n in parents.values())
+
+
+def prepare_recurrence(records, item, old, generating):
+    if item["repeat"] == "none":
+        return
+    if not old:
+        item.update(series_id=item["id"], occurrence_date=item["due"])
+        return
+    if not old.get("series_stopped") and not old.get("series_id") and not old.get("series_next") and old.get("repeat", "none") == "none" and not any(r.get("series_next") == old["id"] for r in records):
+        item.update(series_id=item["id"], occurrence_date=item["due"])
+        return
+    component = recurrence_component(records, old)
+    if any(r.get("series_stopped") for r in component):
+        require(not generating and old.get("repeat") == item["repeat"], "Série arrêtée : créer une nouvelle tâche pour reprendre.", 409)
+        item["series_stopped"] = True
+        return
+    if recurrence_issues(component):
+        require(not generating, "Série incohérente : arrêter la série avant de poursuivre.", 409)
+        return
+    # Adopt only an unambiguous legacy chain; preserve its original dates BEFORE editing.
+    series_id = next((r["series_id"] for r in component if r.get("series_id")), None)
+    if not series_id:
+        root = min(component, key=lambda x: (x.get("occurrence_date") or x.get("due") or "", x["id"]))
+        series_id = root["id"]
+    for row in component:
+        row.setdefault("series_id", series_id)
+        row.setdefault("occurrence_date", row.get("due"))
+    item["series_id"] = series_id
+    item["occurrence_date"] = old["occurrence_date"]
+    # Reporting the occurrence never changes the original monthly/yearly anchor.
+    item["repeat_anchor"] = old.get("repeat_anchor") or int(item["occurrence_date"][-2:])
+
+
 def apply_change(state, body):
     require(isinstance(body, dict))
     action = body.get("action")
@@ -371,6 +463,11 @@ def apply_change(state, body):
         require(not id or old, "Objet introuvable.", 404)
         require(not old or not old["archived"], "Objet archivé.")
         item = clean_record(raw, old)
+        generating = (item["kind"] == "task" and item["status"] == "done" and item.get("repeat") != "none"
+                      and not item.get("series_next") and (not old or old["status"] in ("inbox", "todo", "doing", "waiting"))
+                      and project_active(item, records))
+        if item["kind"] == "task":
+            prepare_recurrence(records, item, old, generating)
         if item["kind"] == "event" and item.get("task"):
             require(not item["all_day"], "Une tâche planifiée exige des heures.")
             if not old or any(old.get(k) != item.get(k) for k in ("task", "project", "date", "end_date", "start", "end")):
@@ -418,15 +515,10 @@ def apply_change(state, body):
             records[records.index(old)] = item
         else:
             records.append(item)
-        if (
-            item["kind"] == "task"
-            and item["status"] == "done"
-            and item.get("repeat") != "none"
-            and not item.get("series_next")
-            and (not old or old["status"] in ("inbox", "todo", "doing"))
-            and project_active(item, records)
-        ):
-            d = dt.date.fromisoformat(item["due"])
+        if generating:
+            require(item.get("series_id") and item.get("occurrence_date"), "Série incohérente : arrêter la série avant de poursuivre.", 409)
+            require(not item.get("series_stopped"), "Série arrêtée : créer une nouvelle tâche pour reprendre.", 409)
+            d = dt.date.fromisoformat(item["occurrence_date"])
             repeat, interval = item["repeat"], item["repeat_interval"]
             try:
                 if repeat in ("monthly", "yearly"):
@@ -442,19 +534,57 @@ def apply_change(state, body):
                     next_due = d + dt.timedelta(days=interval * (1 if repeat == "daily" else 7))
             except (ValueError, OverflowError):
                 raise Problem(400, "Échéance de répétition hors limites.")
-            if not item["repeat_until"] or next_due.isoformat() <= item["repeat_until"]:
-                successor = clean_record({
-                    **item, "status": "todo", "due": next_due.isoformat(), "followup": "",
-                    "parent": "", "reference": "", "actual_minutes": None, "institutional_due": "", "resume_condition": "", "followup_policy": "unspecified", "steps": [{"title": x["title"], "done": False} for x in item["steps"]],
-                })
-                existing = next((x for x in records if x["kind"] == "task" and not x["archived"]
-                    and x["status"] in ("todo","doing","waiting","inbox") and x["title"].casefold().strip() == successor["title"].casefold().strip()
-                    and x.get("project") == successor.get("project") and x.get("due") == successor["due"]
-                    and x.get("repeat") == successor["repeat"] and x.get("repeat_interval",1) == successor["repeat_interval"]), None)
-                item["series_next"] = existing["id"] if existing else successor["id"]
-                if not existing:
+            scheduled = next_due.isoformat()
+            if not item["repeat_until"] or scheduled <= item["repeat_until"]:
+                same_series = [x for x in records if x["kind"] == "task" and x.get("series_id") == item["series_id"]]
+                matches = [x for x in same_series if x.get("occurrence_date") == scheduled]
+                require(len(matches) <= 1, "Série incohérente : arrêter la série avant de poursuivre.", 409)
+                if matches:
+                    require(not any(x["id"] != item["id"] and x.get("series_next") == matches[0]["id"] for x in same_series),
+                            "Série incohérente : arrêter la série avant de poursuivre.", 409)
+                    item["series_next"] = matches[0]["id"]
+                else:
+                    require(not any(x.get("occurrence_date", "") > scheduled for x in same_series),
+                            "Série incohérente : arrêter la série avant de poursuivre.", 409)
+                    # Names are only a collision warning, never an identity key.
+                    require(not any(x["kind"] == "task" and x.get("series_id") != item["series_id"]
+                        and x["title"].casefold().strip() == item["title"].casefold().strip()
+                        and x.get("project") == item["project"] and (x.get("occurrence_date") or x.get("due")) == scheduled
+                        and x.get("repeat") == repeat for x in records),
+                        "Occurrence semblable dans une autre série : vérifier les doublons.", 409)
+                    successor = clean_record({
+                        **item, "status": "todo", "due": scheduled, "followup": "",
+                        "parent": "", "reference": "", "actual_minutes": None, "institutional_due": "", "resume_condition": "", "followup_policy": "unspecified", "steps": [{"title": x["title"], "done": False} for x in item["steps"]],
+                    })
+                    successor.update(series_id=item["series_id"], occurrence_date=scheduled, repeat_anchor=item["repeat_anchor"])
+                    item["series_next"] = successor["id"]
                     records.append(successor)
-        label = ("Modification" if old else "Création") + " · " + item["title"]
+        prefix = ("Modification" if old else "Création")
+        if old and item["kind"] == "task" and old["status"] != item["status"]:
+            prefix = "Changement d’état"
+            label = (prefix + " · " + item["title"] + " · " + old["status"] + " → " + item["status"])[:220]
+        else:
+            label = prefix + " · " + item["title"]
+    elif action == "stop_series":
+        require(body.get("confirm") is True, "Confirmation requise.")
+        item = next((r for r in records if r["id"] == body.get("id") and r["kind"] == "task"), None)
+        require(item and (item.get("series_id") or item.get("series_next") or item.get("repeat") not in (None, "none") or any(r.get("series_next") == item["id"] for r in records)), "Série introuvable.", 404)
+        for r in recurrence_component(records, item):
+            r.update(series_stopped=True, updated=now())
+            if r["status"] not in ("done", "cancelled", "not_applicable"):
+                r["repeat"] = "none"
+        label = "Arrêt de série · " + item["title"]
+    elif action == "followup_done":
+        item = next((r for r in records if r["id"] == body.get("id") and r["kind"] == "task"), None)
+        require(item and not item["archived"] and item["status"] == "waiting" and item.get("followup_policy") == "allowed"
+                and item.get("followup") and project_active(item, records)
+                and not any(p["id"] == item["project"] and p.get("followup_policy") == "forbidden" for p in records),
+                "Relance non autorisée ou non planifiée.", 409)
+        previous = item["followup"]
+        next_date = date(body.get("next_date", ""))
+        require(not next_date or next_date > previous, "La prochaine relance doit suivre la précédente.")
+        item.update(followup=next_date, last_followup_at=now(), updated=now())
+        label = "Relance enregistrée · " + item["title"]
     elif action in ("trash", "untrash"):
         require(body.get("confirm") is True, "Confirmation requise.")
         item = next((x for x in records if x["id"] == body.get("id")), None)
