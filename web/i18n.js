@@ -3,6 +3,18 @@
 "use strict";
 const OperisLocale = (() => {
   const en = Object.freeze({
+    "Corbeille": "Trash",
+    "Corbeille vide.": "Trash is empty.",
+    "élément(s)": "item(s)",
+    "Mettre ce projet et ses éléments actifs rattachés à la corbeille ?": "Move this project and its active linked items to trash?",
+    "Mettre cette tâche, ses sous-tâches et créneaux liés à la corbeille ?": "Move this task, its subtasks and linked time slots to trash?",
+    "Mettre ce créneau à la corbeille ?": "Move this time slot to trash?",
+    "Restaurer tous les éléments de ce groupe ?": "Restore all items in this group?",
+
+    "Actualiser les données": "Refresh data",
+    "Données actualisées.": "Data refreshed.",
+    "Vérification terminée.": "Check completed.",
+
     "Jours ouvrés (lundi à vendredi)": "Weekdays (Monday to Friday)",
     "Chaque année": "Every year",
     "Intervalle de répétition": "Repeat interval",

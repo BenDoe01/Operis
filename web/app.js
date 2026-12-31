@@ -35,7 +35,7 @@ const csvStatus = {
   waiting: "En attente",
   done: "Terminé",
 };
-let version = "1.1.0-rc1",
+let version = "1.1.0-rc2",
   statusNames,
   kindNames,
   nav,
@@ -554,7 +554,7 @@ function agendaList() {
             '">' +
             esc(r.title) +
             '</button><p class="muted">' +
-            (r.task ? L("Travail planifié") : esc(pname(r) || L("Créneau occupé"))) +
+            (r.task ? L("Travail planifié") + (by(r.task) ? " · " + esc(by(r.task).title) + (by(r.task).status === "done" ? " · " + L("Terminé") : "") : "") : esc(pname(r) || L("Créneau occupé"))) +
             "</p>" +
             (r.busy !== false && e.some((o, j) => j !== i && o.busy !== false && o.start < r.end && o.end > r.start)
               ? '<span class="badge urgent">' + L("Chevauchement") + "</span>"
@@ -1008,7 +1008,7 @@ function projectsPage() {
         L("Prochaines réunions"),
         rows(
           linked
-            .filter((x) => x.kind === "event" && x.date >= today)
+            .filter((x) => x.kind === "event" && (x.end_date || x.date) >= today)
             .sort((a, b) => a.date.localeCompare(b.date)),
         ),
         button(L("+ Ajouter"), "new", 'data-kind="event" data-project="' + p.id + '"', "quiet"),
@@ -1799,9 +1799,9 @@ function settingsPage() {
       : "") +
     card(
       L("Archives"),
-      cur.records.filter((r) => r.archived).length
+      cur.records.filter((r) => r.archived && !r.trash_group).length
         ? cur.records
-            .filter((r) => r.archived)
+            .filter((r) => r.archived && !r.trash_group)
             .map(
               (r) =>
                 '<div class="record"><span class="record-main">' +
@@ -1813,6 +1813,15 @@ function settingsPage() {
             .join("")
         : '<p class="empty">' + L("Aucun élément archivé.") + "</p>",
     ) +
+    (!demo ? card(L("Corbeille"),
+      cur.records.some(r => r.trash_group)
+        ? [...new Set(cur.records.filter(r => r.trash_group).map(r => r.trash_group))].map(group => {
+            const items = cur.records.filter(r => r.trash_group === group);
+            const first = items.find(r => r.kind === "project") || items.find(r => r.kind === "task" && !items.some(x => x.id === r.parent)) || items[0];
+            return '<div class="record"><span class="record-main">' + esc(first.title) + ' · ' + items.length + ' ' + L("élément(s)") + '</span>' +
+              button(L("Restaurer"), "untrash", 'data-id="' + first.id + '"') + '</div>';
+          }).join("")
+        : '<p class="empty">' + L("Corbeille vide.") + '</p>') : "") +
     card(
       L("Intégrations"),
       '<div class="card-body"><p>' +
@@ -1933,6 +1942,7 @@ function render() {
       'data-kind="task" aria-label="' + L("Ajouter une tâche") + '"',
       "primary",
     ) +
+    (!demo ? button(L("Actualiser"), "refresh-data", 'aria-label="' + L("Actualiser les données") + '"') : "") +
     "</div></div>" +
     (demo
       ? '<div class="demo">' +
@@ -1964,6 +1974,32 @@ async function refresh(id) {
   }
   cur = await api("/api/spaces/" + next.id);
   render();
+}
+let checkingRevision = false;
+async function refreshRevision({force = false, quiet = true} = {}) {
+  if (demo || !cur || busy || integrating || batchPanel || dialog.open || checkingRevision ||
+      document.hidden || (!force && (["admin", "integrations", "settings"].includes(view) ||
+        automationState || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)))) return false;
+  const id = cur.id, initialView = view;
+  checkingRevision = true;
+  try {
+    const meta = await api("/api/spaces");
+    const revision = meta.spaces.find(x => x.id === id)?.rev;
+    if (cur.id !== id || view !== initialView || busy || integrating || dialog.open || revision <= cur.rev) return false;
+    const next = await api("/api/spaces/" + id);
+    if (cur.id !== id || view !== initialView || busy || integrating || dialog.open || next.rev <= cur.rev ||
+        (!force && ["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName))) return false;
+    cur = next;
+    allSpaces = meta.spaces;
+    docResults = null;
+    if (projectId && !projects().some(p => p.id === projectId)) projectId = "";
+    render();
+    if (!quiet) notify(L("Données actualisées."));
+    return true;
+  } catch (e) {
+    if (!quiet) err(e);
+    return false;
+  } finally { checkingRevision = false; }
 }
 async function filePayload(file) {
   if (!file || file.size < 1 || file.size > 8 * 1024 * 1024)
@@ -2270,7 +2306,9 @@ function showEditor(kind, r = null, project = "") {
   if (r)
     html +=
       '<p class="section-title">' +
-      button(L("Archiver cet élément"), "archive", 'data-id="' + r.id + '"', "danger") +
+      button(L("Archiver cet élément"), "archive", 'data-id="' + r.id + '"', "secondary") +
+      (!demo && ["project","task","event"].includes(r.kind)
+        ? button(L("Supprimer"), "trash", 'data-id="' + r.id + '"', "danger") : "") +
       "</p>";
   fields.innerHTML = html;
   if (r?.location === "operis:local") fields.querySelector("[name=location]").readOnly = true;
@@ -2857,11 +2895,14 @@ document.addEventListener("click", async (e) => {
       docQuery = "";
       docResults = null;
       render();
+      await refreshRevision({force: true});
       if (view === "admin") {
         adminState = await api("/api/admin");
         render();
       }
       $("h1")?.focus();
+    } else if (a === "refresh-data") {
+      if (!await refreshRevision({force: true, quiet: false})) notify(L("Vérification terminée."));
     } else if (a === "integrations") {
       view = "integrations";
       query = "";
@@ -3222,7 +3263,19 @@ document.addEventListener("click", async (e) => {
       await mutate({ action: "prefs", prefs: { ...cur.prefs, guided: !cur.prefs.guided } });
     else if (a === "concentrate")
       await mutate({ action: "prefs", prefs: { ...cur.prefs, concentration: !cur.prefs.concentration } });
-    else if (a === "restore") {
+    else if (a === "trash") {
+      const r = by(b.dataset.id);
+      if (!r) return;
+      const msg = r.kind === "project" ? L("Mettre ce projet et ses éléments actifs rattachés à la corbeille ?") :
+        r.kind === "task" ? L("Mettre cette tâche, ses sous-tâches et créneaux liés à la corbeille ?") :
+        L("Mettre ce créneau à la corbeille ?");
+      if (confirm(msg)) {
+        await mutate({action:"trash",id:r.id,confirm:true});
+        dialog.close();
+      }
+    } else if (a === "untrash") {
+      if (confirm(L("Restaurer tous les éléments de ce groupe ?"))) await mutate({action:"untrash",id:b.dataset.id,confirm:true});
+    } else if (a === "restore") {
       await mutate({ action: "restore", id: b.dataset.id });
     } else if (a === "archive") {
       if (confirm(L("Archiver cet élément ? Les références actives doivent d’abord être retirées."))) {
@@ -3705,37 +3758,11 @@ async function runAI(f) {
   }
 }
 
-if (!demo)
-  setInterval(async () => {
-    if (
-      !cur ||
-      view !== "docs" ||
-      busy ||
-      batchPanel ||
-      dialog.open ||
-      document.hidden ||
-      automationState ||
-      ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
-    )
-      return;
-    const space = cur.id;
-    try {
-      const next = await api("/api/spaces/" + space);
-      if (
-        cur?.id === space &&
-        view === "docs" &&
-        !busy &&
-        !dialog.open &&
-        !automationState &&
-        next.rev !== cur.rev
-      ) {
-        cur = next;
-        docResults = null;
-        render();
-        notify(L("Bibliothèque actualisée."));
-      }
-    } catch {}
-  }, 30000);
+if (!demo) {
+  setInterval(() => refreshRevision(), 30000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshRevision(); });
+  window.addEventListener("focus", () => refreshRevision());
+}
 refresh().catch((e) => {
   root.innerHTML =
     '<main class="loading"><h1>Operis</h1><p class="error">' +
